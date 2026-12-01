@@ -113,7 +113,8 @@ openwrt/
 ├── custom_files/                             # Aurora 初期設定・OTA エンジン/RPC/LuCI・3 言語 LMO
 ├── tools/
 │   ├── brom/ & spft/                         # 修正済み DA_BR.bin・MT6990 Scatter XML
-│   └── signing/                              # 純 Python 署名/検証ツール一式 + MTK SDK テスト鍵 (boot / md1img / md1dsp)
+│   ├── signing/                              # 純 Python 署名/検証ツール一式 + MTK SDK テスト鍵 (boot / md1img / md1dsp)
+│   └── modem_builder/                        # オープンソース V86.P56 フルバンド 5G ベースバンドビルドツール＆解除スクリプト
 ├── nvdata_patch/ & overlay/                  # RF・起動互換パッチ
 ├── scripts/                                  # LMO ビルド・リリース生成・書き込みスクリプト
 ├── flash.py / flash_qwrt.py                  # クロスプラットフォーム SSH 書き込みツール
@@ -123,9 +124,10 @@ openwrt/
 
 ---
 
-## オープンソース署名ツール＆テスト鍵
+## オープンソース署名ツール・テスト鍵・5G ベースバンドビルダー
 
-[`tools/signing/`](tools/signing/README.md) に、プロプライエタリ SDK バイナリ不要の **純 Python 3 + OpenSSL** オフライン署名・検証ツール（`sign_boot.py`・`verify_boot.py`・`sign_modem.py`・`verify_modem.py`）と MediaTek MT2737/MT6990 OpenSDK デフォルト RSA-2048 テスト鍵（`keys/RSA2048/`）一式を同梱しています。`boot_a/b.img`・`md1img`・`md1dsp` の再署名と検証がローカル環境だけで完結します。
+- **署名ツール＆テスト鍵**（[`tools/signing/`](tools/signing/README.md)）：プロプライエタリ SDK 不要の **純 Python 3 + OpenSSL** オフライン署名・検証ツール（`sign_boot.py`・`verify_boot.py`・`sign_modem.py`・`verify_modem.py`）および MediaTek MT2737/MT6990 OpenSDK デフォルト RSA-2048 テスト鍵一式（`keys/RSA2048/`）。
+- **5G ベースバンドビルドソース**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：Iteration 9 ネイティブ署名 `V86.P56` フルバンド＋CA-218 モデムを静的生成する `build_v86_native_modem.py`・RF/TPC/CA テーブル（`tables/`）・単独導入用アンロックスクリプト（`unlock_air6_nvram.sh`）を完全公開しています。オフライン完結版ツールキット（`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`）は [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest) から一括ダウンロード可能です。
 
 ---
 

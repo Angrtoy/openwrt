@@ -113,7 +113,8 @@ openwrt/
 ├── custom_files/                             # Aurora defaults, OTA worker/RPC/LuCI, trilingual LMO catalogs
 ├── tools/
 │   ├── brom/ & spft/                         # Patched DA_BR.bin & verified MT6990 Scatter XML
-│   └── signing/                              # Pure-Python boot/modem sign & verify toolkit + MTK SDK default test keys
+│   ├── signing/                              # Pure-Python boot/modem sign & verify toolkit + MTK SDK default test keys
+│   └── modem_builder/                        # Open-source native V86.P56 full-band 5G baseband builder & unlock script
 ├── nvdata_patch/ & overlay/                  # RF & boot compatibility overlays
 ├── scripts/                                  # i18n LMO compiler, release packager & flashing helpers
 ├── flash.py / flash_qwrt.py                  # Cross-platform SSH flasher
@@ -123,9 +124,10 @@ openwrt/
 
 ---
 
-## Open-Source Signing Toolkit & Keys
+## Open-Source Signing Toolkit, Keys & 5G Baseband Builder
 
-See [`tools/signing/`](tools/signing/README.md) for the standalone **pure Python 3 + OpenSSL** offline signing and verification toolkit (`sign_boot.py`, `verify_boot.py`, `sign_modem.py`, `verify_modem.py`) along with the MediaTek MT2737/MT6990 OpenSDK default RSA-2048 test keys (`keys/RSA2048/`) used to sign `boot_a/b.img`, `md1img`, and `md1dsp` with zero proprietary SDK binaries.
+- **Signing Toolkit & Keys** ([`tools/signing/`](tools/signing/README.md)): Standalone **pure Python 3 + OpenSSL** offline sign/verify tools (`sign_boot.py`, `verify_boot.py`, `sign_modem.py`, `verify_modem.py`) plus MediaTek MT2737/MT6990 OpenSDK default RSA-2048 test keys (`keys/RSA2048/`) with zero proprietary SDK binaries.
+- **Native 5G Baseband Builder** ([`tools/modem_builder/`](tools/modem_builder/README.md)): Full open-source `V86.P56` static DRDI Set 8 full-band + CA-218 baseband builder (`build_v86_native_modem.py`), RF/TPC/CA tables (`tables/`), and standalone NVRAM/SIMLock unlock script (`unlock_air6_nvram.sh`). An all-in-one offline bundle (`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`) is also published on [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest).
 
 ---
 

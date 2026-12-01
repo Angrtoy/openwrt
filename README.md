@@ -113,7 +113,8 @@ openwrt/
 ├── custom_files/                             # Aurora 默认配置、OTA 后端/RPC/LuCI、三语 LMO 与脚本
 ├── tools/
 │   ├── brom/ & spft/                         # 最新 DA_BR_patched.bin 与修复版 MT6990 Scatter XML
-│   └── signing/                              # 开源纯 Python 签名/校验工具链 + MTK SDK 默认测试密钥 (boot / md1img / md1dsp)
+│   ├── signing/                              # 开源纯 Python 签名/校验工具链 + MTK SDK 默认测试密钥 (boot / md1img / md1dsp)
+│   └── modem_builder/                        # 开源原生签名全频段 V86.P56 5G 基带构建源码、射频表与独立解锁脚本
 ├── nvdata_patch/ & overlay/                  # 射频/开机兼容补丁组件
 ├── scripts/                                  # i18n 编译、打包发布、SPFT 与 SSH 刷机脚本
 ├── flash.py / flash_qwrt.py                  # 跨平台 SSH 刷机工具
@@ -123,9 +124,10 @@ openwrt/
 
 ---
 
-## 开源签名工具链与密钥
+## 开源签名工具链、密钥与 5G 基带构建源码
 
-本仓库 [`tools/signing/`](tools/signing/README.md) 完整开源了 SoftBank Air 6（MT6990 / T830）**纯 Python 3 + OpenSSL** 离线签名与校验工具（`sign_boot.py`、`verify_boot.py`、`sign_modem.py`、`verify_modem.py`）以及 MTK 参考 SDK 默认 RSA-2048 测试密钥组（`keys/RSA2048/`），无需任何联发科闭源 SDK 字节码即可独立签名 `boot_a/b.img`、`md1img` 与 `md1dsp`。
+- **签名工具与测试密钥**（[`tools/signing/`](tools/signing/README.md)）：完整开源 SoftBank Air 6（MT6990 / T830）**纯 Python 3 + OpenSSL** 离线签名与校验工具（`sign_boot.py`、`verify_boot.py`、`sign_modem.py`、`verify_modem.py`）以及 MTK 参考 SDK 默认 RSA-2048 测试密钥组（`keys/RSA2048/`），无需任何联发科闭源 SDK 字节码即可独立签名 `boot_a/b.img`、`md1img` 与 `md1dsp`。
+- **原生全频段 5G 基带开源构建器**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：完整开源迭代 9 `V86.P56` 基带构建源码（`build_v86_native_modem.py`）、CA-218/TPC 射频表（`tables/`）及独立 NVRAM/网锁解锁脚本（`unlock_air6_nvram.sh`）；一键离线工具包（含原版参考底包与预编译成品）可直接从 [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest) 下载 `Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`。
 
 ---
 
