@@ -199,9 +199,24 @@ echo "=== [阶段 4/5] 刷写 A/B 双槽 RSA-PSS 签名 Linux 6.18.65 引导、�
 umount /mnt/vendor/mdota 2>/dev/null || umount -l /mnt/vendor/mdota 2>/dev/null || true
 umount /mnt/vendor/mdota2 2>/dev/null || umount -l /mnt/vendor/mdota2 2>/dev/null || true
 
-ACTIVE_ROM_DEV="$(awk '$2 == "/rom" {print $1}' /proc/mounts | head -n 1)"
+ACTIVE_ROM_DEV="$(awk '$2 == "/rom" && $1 ~ /^\/dev\/mmcblk0p/ {print $1}' /proc/mounts | head -n 1)"
 if [ -z "$ACTIVE_ROM_DEV" ]; then
     ACTIVE_ROM_DEV="$(awk '$2 == "/" && $1 ~ /^\/dev\/mmcblk0p/ {print $1}' /proc/mounts | head -n 1)"
+fi
+if [ -z "$ACTIVE_ROM_DEV" ]; then
+    for _tok in $(cat /proc/cmdline 2>/dev/null); do
+        case "$_tok" in
+            root=/dev/mmcblk0p*) ACTIVE_ROM_DEV="${_tok#root=}"; break ;;
+        esac
+    done
+fi
+if [ -z "$ACTIVE_ROM_DEV" ]; then
+    for _tok in $(cat /proc/cmdline 2>/dev/null); do
+        case "$_tok" in
+            bootslot=a) ACTIVE_ROM_DEV="/dev/mmcblk0p26"; break ;;
+            bootslot=b) ACTIVE_ROM_DEV="/dev/mmcblk0p39"; break ;;
+        esac
+    done
 fi
 
 fast_read_bytes() {
@@ -314,7 +329,7 @@ if [ "$OVERLAY_LIVE_SWAP" = "1" ]; then
 fi
 
 if [ -n "$DEFERRED_ROM_DEV" ]; then
-    ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
+    ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=65536 conv=fsync 2>/dev/null
     ram_bb rm -f "$RAW_ROOTFS_TMP"
 fi
 
