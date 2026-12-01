@@ -47,8 +47,8 @@ def main() -> None:
     now_dt = datetime.now(tz8)
 
     ap = argparse.ArgumentParser(description="Build SoftBank Air6 OpenWrt release assets & OTA manifest")
-    ap.add_argument("--version", default="26.12.02")
-    ap.add_argument("--build-code", type=int, default=2026120102)
+    ap.add_argument("--version", default="26.12.03")
+    ap.add_argument("--build-code", type=int, default=2026120103)
     ap.add_argument("--spft-zip", type=Path, help="Optional local path to SPFlashTool.zip to bundle into SP Flash ZIP")
     args = ap.parse_args()
 
@@ -306,22 +306,22 @@ def main() -> None:
         },
         "changelog": {
             "zh": [
-                "【修复开机黑灯体验】新增 Preinit 早期电源红灯指示（通电 ~10 秒即亮红灯提示启动中，就绪后自动转绿），并解除 air6-status-led 被 5G 初始化/无卡等待锁阻塞长达 90 秒的问题，系统与 Wi-Fi 指示灯开机即亮",
-                "【原生 V86.P56 满血射频校准继承】新增 1 秒级一机一校出厂射频校准继承（apply-cal-native）：自动从本机出厂 B41/B1/B8/n77 NVRAM 派生并回填 n41/n78/n1/n8 RX/TX 校准，实测 n41 RSRP 提升 4–10 dB、MIMO 阶数与上行功控全面恢复（依然零 DRDI/CA 注入、lifetime=0）",
-                "【修复多频聚合锁频联动】修复挂有 Mode 0 绝对强锁时切换多频段组合（如 n41+n79 / n41+n28）未自动清除强锁导致异频聚合无法激活的问题；诊断导出同步支持原生校准状态校验",
-                "【SP Flash Tool 线刷包优化】flash.xml 清理为纯 ASCII 兼容格式，内置最新 DA_BR.bin (0c6a814e) 与 4K 对齐双槽镜像，100% 保护本机 IMEI 与出厂 RF 校准",
+                "【修复 WebUI 在线检查更新报错】修复 luci.air6firmware 中 POSIX 正则转义导致点击「检查在线更新」误报 Invalid manifest URL 的问题，同时加快国内镜像回退响应并保留 LED/MLO 配置",
+                "【修复开机黑灯体验】内置 Preinit 早期电源红灯指示（通电 ~10 秒即亮红灯提示启动中，就绪后自动转绿），解除 air6-status-led 90 秒锁阻塞，状态灯与 Wi-Fi 灯开机即亮",
+                "【原生 V86.P56 满血射频校准继承】开机 ~1 秒从本机出厂 B41/B1/B8/n77 NVRAM 派生并回填 n41/n78/n1/n8 RX/TX 校准，实测 n41 RSRP 提升 4–10 dB、MIMO 与上行功控恢复满血（零 DRDI/CA 注入）",
+                "【修复多频聚合锁频联动】挂有 Mode 0 绝对强锁时切换多频段组合（n41+n79 / n41+n28 等）自动解除强锁以恢复异频聚合；诊断导出纳入原生校准在线校验",
             ],
             "en": [
-                "Early Boot LED Fix: added preinit Power RED indicator (~10s after power-on, transitions to GREEN when ready) and removed the 90s modem-lock stall in air6-status-led so Status & Wi-Fi LEDs light up immediately even without a SIM card",
-                "Native V86.P56 Per-Unit RF Calibration Inherit (apply-cal-native): derives n41/n78/n1/n8 RX & TX calibration in ~1s directly from each unit's factory B41/B1/B8/n77 NVRAM (+4 to +10 dB n41 RSRP, full MIMO & UL TX power control, zero DRDI/CA DRAM injection)",
-                "Multi-Band CA Lock Fix: automatically clears strict Mode 0 single-cell locks when switching to multi-band combinations (e.g., n41+n79 / n41+n28) and adds verify-cal-native to diagnostics",
-                "SP Flash Tool V6.2124 bundle updated with pure-ASCII flash.xml, DA_BR.bin (0c6a814e), and 4K-aligned dual-slot images protecting factory IMEI & RF calibration",
+                "WebUI Online OTA Fix: fixed POSIX ERE regex escaping in luci.air6firmware that caused 'Invalid manifest URL' when clicking Check for Updates; sped up mirror fallback and preserved air6_led/air6_mlo configs",
+                "Early Boot LED Fix: preinit Power RED indicator (~10s after power-on -> GREEN when ready) and unblocked air6-status-led so Status & Wi-Fi LEDs light up immediately",
+                "Native V86.P56 Per-Unit RF Calibration Inherit (apply-cal-native): derives n41/n78/n1/n8 RX & TX calibration in ~1s from factory B41/B1/B8/n77 NVRAM (+4 to +10 dB n41 RSRP, zero DRDI/CA DRAM injection)",
+                "Multi-Band CA Lock Fix: automatically clears strict Mode 0 single-cell locks when switching to multi-band combinations and includes verify-cal-native in diagnostics",
             ],
             "ja": [
-                "起動時 LED 消灯問題の修正：preinit 段階で電源赤 LED を即時点灯（通電約 10 秒で起動中表示→準備完了で緑へ切替）し、air6-status-led がモデム初期化／SIM 未挿入待機で最大 90 秒ブロックされる不具合を解消",
-                "ネイティブ V86.P56 端末固有 RF 校正継承（apply-cal-native）：各端末の純正 B41/B1/B8/n77 NVRAM から n41/n78/n1/n8 の RX/TX 校正を約 1 秒で自動生成・適用（n41 RSRP +4〜10 dB 改善、ゼロ DRAM 注入維持）",
-                "マルチバンド CA ロック連携修正：Mode 0 強ロック中に複数バンド（n41+n79 等）へ切り替えた際に自動で強ロックを解除し異周波 CA を有効化、診断出力にもネイティブ校正検証を追加",
-                "SP Flash Tool V6.2124 パッケージ改善：flash.xml を純 ASCII 化し、DA_BR.bin (0c6a814e) と 4K アライメント済みイメージで IMEI・RF 校正を 100% 保護",
+                "WebUI オンライン OTA エラー修正：luci.air6firmware の POSIX 正規表現バグにより「更新を確認」で Invalid manifest URL になる不具合を修正、ミラー切替を高速化し LED/MLO 設定保持を追加",
+                "起動時 LED 消灯問題の修正：preinit 段階で電源赤 LED を即時点灯（通電約 10 秒で起動中表示→完了で緑へ切替）、air6-status-led の 90 秒ブロックを解消",
+                "ネイティブ V86.P56 端末固有 RF 校正継承（apply-cal-native）：各端末の純正 B41/B1/B8/n77 NVRAM から n41/n78/n1/n8 RX/TX 校正を約 1 秒で自動適用（n41 RSRP +4〜10 dB 改善）",
+                "マルチバンド CA ロック連携修正：Mode 0 強ロック中に複数バンドへ切り替えた際に自動で強ロックを解除し異周波 CA を有効化",
             ],
         },
         "assets": ota_assets,

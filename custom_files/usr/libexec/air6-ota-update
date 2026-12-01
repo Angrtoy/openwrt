@@ -75,7 +75,9 @@ fetch_with_mirrors() {
 			esac
 		fi
 		rm -f "$out"
-		if curl -fsSL --connect-timeout 8 --max-time "$max_t" --retry 1 -o "$out" "$full" 2>/dev/null; then
+		local ct=8
+		[ "$max_t" -le 25 ] 2>/dev/null && ct=5
+		if curl -fsSL --connect-timeout "$ct" --max-time "$max_t" --retry 1 -o "$out" "$full" 2>/dev/null; then
 			if [ -s "$out" ]; then
 				printf '%s' "${pref:-direct}"
 				return 0
@@ -418,7 +420,7 @@ UCEOF
 	mkdir -p "$seed_dir/upper/etc/config" "$seed_dir/work"
 	ln -sfn 2 "$seed_dir/.fs_state"
 	if [ "$keep_cfg" = "1" ]; then
-		for _cf in network wireless dhcp firewall dropbear system luci turboacc openclash nikki passwall homeproxy lucky samba4 ddns uhttpd; do
+		for _cf in network wireless dhcp firewall dropbear system luci turboacc openclash nikki passwall homeproxy lucky samba4 ddns uhttpd air6_led air6_mlo; do
 			[ -f "/etc/config/$_cf" ] && cp -f "/etc/config/$_cf" "$seed_dir/upper/etc/config/$_cf" 2>/dev/null || true
 		done
 		[ -f /etc/shadow ] && cp -f /etc/shadow "$seed_dir/upper/etc/shadow" 2>/dev/null || true

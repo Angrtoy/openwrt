@@ -22,7 +22,8 @@ function valid_url(u) {
 		return true;
 	if (length(u) > 512)
 		return false;
-	return match(u, /^https?:\/\/[A-Za-z0-9._~:\/?#\[\]@!$&()*+,;=%-]+$/) != null;
+	// POSIX ERE: ']' must be first in bracket expression (backslash does not escape ']' inside [...])
+	return match(u, /^https?:\/\/[][A-Za-z0-9._~:\/?#@!$&()*+,;=%-]+$/) != null;
 }
 
 return {

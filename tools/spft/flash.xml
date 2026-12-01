@@ -5,6 +5,6 @@
     <dagent>DA_BR.bin</dagent>
     <scatter>../MT6990_AirOS_scatter.xml</scatter>
     <contact>Angrtoy/openwrt</contact>
-    <build_time>2026-12-01 19:05:00</build_time>
-    <build_version>Air6_OpenWrt_v26.12.02_Kernel_6.18.65_NativeModem</build_version>
+    <build_time>2026-12-01 20:36:00</build_time>
+    <build_version>Air6_OpenWrt_v26.12.03_Kernel_6.18.65_NativeModem</build_version>
 </flash-mode>
