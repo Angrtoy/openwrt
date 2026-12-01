@@ -35,6 +35,8 @@
 | `build_v86_native_modem.py` | 一键从原版 `V86.P56` `md1img` 构建并签出 80 MiB 全频段原生基带的主程序 |
 | `tables/ca_mml1_tables.inc` | 5G SA/NSA CA 组合、Band 参数与 MML1 重映射表 |
 | `tables/tpc_policy_tables.inc` | LTE B3/B28 与 NR n1/n8 的 10+11 套发射功率控制（TPC）策略表 |
+| `flash_modem_only.sh` | **独立安全 SSH 刷入脚本**：仅刷写 `md1img` + `md1dsp`（校验 GPT `PARTNAME` + 前后 SHA-256 回读），绝不动系统与 `nvdata` |
+| `package_modem_dsp_only.py` | 一键打包并全自动核验 **SP Flash Tool V6 + SSH 双栖 Modem+DSP 独立单刷包**（仅勾选 `md1img_a/b` 与 `md1dsp_a/b`，锁定 `Download Only`） |
 | `unlock_air6_nvram.sh` | **单刷基带配套解锁脚本**：供未刷本仓库完整 OpenWrt 的设备在路由器端一键切换物理 SIM 卡槽、清除软银网锁/1CC 锁并写入 `NL06_001` / `NLCA_001` / `EPBSEH` / `ESBP` |
 
 ---
