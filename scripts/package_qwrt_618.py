@@ -133,13 +133,14 @@ def main() -> None:
     usp_p.chmod(0o755)
 
     ps1_p = REPO_DIR / "scripts" / "unpack_sp_flash.ps1"
-    ps1_txt = ps1_p.read_text(encoding="utf-8")
+    ps1_txt = ps1_p.read_text(encoding="utf-8-sig")
     ps1_txt = re.sub(
         r'(@\{\s*Dst\s*=\s*"rootfs\.img";\s*Src\s*=\s*"images\\rootfs\.img\.gz";\s*Size\s*=\s*)\d+(;\s*Sha\s*=\s*")[0-9a-f]{64}(")',
         rf"\g<1>{ROOTFS_SIZE}\g<2>{ROOTFS_SHA}\g<3>",
         ps1_txt,
     )
-    ps1_p.write_text(ps1_txt, encoding="utf-8")
+    with ps1_p.open("w", encoding="utf-8-sig", newline="\r\n") as pf:
+        pf.write(ps1_txt.replace("\r\n", "\n"))
 
     print("-> [2/6] Compressing boot_a.img.gz, boot_b.img.gz, and chunked rootfs.img.gz.part.* ...")
     gzip_deterministic(raw_boot_a, img_dir / "boot_a.img.gz", level=6)

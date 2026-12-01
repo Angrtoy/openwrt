@@ -1,9 +1,10 @@
-param(
+﻿param(
     [string]$OutDir = "",
     [switch]$NoOpen
 )
 
 $ErrorActionPreference = "Stop"
+try {
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 try {
@@ -189,23 +190,30 @@ if (-not $SpZipSrc) {
     $CurlExe = if (Test-Path "$WinDir\Sysnative\curl.exe") { "$WinDir\Sysnative\curl.exe" } elseif (Test-Path "$WinDir\System32\curl.exe") { "$WinDir\System32\curl.exe" } else { "curl.exe" }
     $DlZip = Join-Path $WorkRoot "SPFlashTool.zip"
     Write-Host "`n[工具部署] 正在从 GitHub Releases 获取 SPFlashTool.zip (V6.2124) ..." -ForegroundColor Yellow
-    foreach ($su in @(
-        "https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip",
-        "https://ghfast.top/https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip",
-        "https://gh-proxy.com/https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip"
-    )) {
-        Remove-Item -Force $DlZip -ErrorAction SilentlyContinue
-        & $CurlExe -fL --retry 1 --connect-timeout 8 $su -o $DlZip 2>$null
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $DlZip) -and (Get-Item $DlZip).Length -gt 30000000) {
-            $SpZipSrc = $DlZip
-            break
+    $PrevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        foreach ($su in @(
+            "https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip",
+            "https://ghfast.top/https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip",
+            "https://gh-proxy.com/https://github.com/Angrtoy/openwrt/releases/latest/download/SPFlashTool.zip"
+        )) {
+            Remove-Item -Force $DlZip -ErrorAction SilentlyContinue
+            Write-Host "  -> 尝试下载: $su" -ForegroundColor DarkGray
+            try { & $CurlExe -fL --ssl-no-revoke --retry 1 --connect-timeout 8 $su -o $DlZip 2>$null } catch {}
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $DlZip) -and (Get-Item $DlZip).Length -gt 30000000) {
+                $SpZipSrc = $DlZip
+                break
+            }
         }
+    } finally {
+        $ErrorActionPreference = $PrevEAP
     }
 }
 $SpToolExe = Join-Path $SpToolDir "SPFlashToolV6.exe"
 if ($SpZipSrc -and (Test-Path $SpZipSrc)) {
     New-Item -ItemType Directory -Force -Path $SpToolDir | Out-Null
-    & $TarExe -xf $SpZipSrc -C $SpToolDir 2>$null
+    $PrevEAP2 = $ErrorActionPreference; $ErrorActionPreference = "Continue"; try { & $TarExe -xf $SpZipSrc -C $SpToolDir 2>$null } catch {} finally { $ErrorActionPreference = $PrevEAP2 }
     if (-not (Test-Path $SpToolExe)) {
         Expand-Archive -Path $SpZipSrc -DestinationPath $SpToolDir -Force -ErrorAction SilentlyContinue
     }
@@ -260,3 +268,12 @@ if (-not $NoOpen) {
 }
 Write-Host ""
 try { [void](Read-Host "按回车键关闭窗口") } catch {}
+} catch {
+    Write-Host ""
+    Write-Host "====================================================================" -ForegroundColor Red
+    Write-Host (" [失败] 生成 SP 线刷包过程中发生错误: " + $_.Exception.Message) -ForegroundColor Red
+    Write-Host " 提示: 请勿在压缩包预览窗口中直接双击，先完整解压到本地文件夹再运行！" -ForegroundColor Yellow
+    Write-Host "====================================================================" -ForegroundColor Red
+    try { [void](Read-Host "按回车键关闭窗口") } catch {}
+    exit 1
+}
