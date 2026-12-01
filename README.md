@@ -62,16 +62,18 @@
 ### 第一步：SP Flash Tool V6.2124 一键线刷（首次刷机唯一推荐）
 
 1. 前往 [**GitHub Releases 最新版本**](https://github.com/Angrtoy/openwrt/releases/latest) 下载一体化线刷压缩包：
-   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.01.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
+   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.02.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
    - *也可克隆本仓库后在 Windows 下双击 `一键生成SP线刷包_Windows双击运行.bat`（或运行 `python3 unpack_sp_flash.py`）自动解包生成纯英文路径的线刷目录。*
 2. 将压缩包解压到**纯英文、无空格路径**（例如 `C:\Air6_OpenWrt_SP_Flash`）。
 3. 首次刷机先双击 `1_Install_MTK_Driver.bat` 安装联发科 USB 驱动（**Windows 11 需先关闭“核心隔离 → 内存完整性”并重启电脑**）。
-4. 双击 `2_Start_SPFlashToolV6.bat` 启动工具（已自动预填 `download_agent/flash.xml`，模式保持 **`Download Only`**；若极少数机器提示 GPT 分区变化，改选 **`Firmware Upgrade`**；**严禁点击顶栏 `Format` 页签或选择 `Format All`**），点击左上角绿色 **`Download`**。
+4. 双击 `2_Start_SPFlashToolV6.bat` 启动工具（已自动预填 `download_agent/flash.xml`，模式保持 **`Download Only`**；若此前刷过 44 分区 `39Wrt` 等改分区固件或弹窗提示 GPT 分区变化，请改选 **`Firmware Upgrade`** 重建标准 43 分区表；**严禁点击顶栏 `Format` 页签或选择 `Format All`**），点击左上角绿色 **`Download`**。
 5. **进入 BROM 刷机模式三步手法**：
    1. 同时拔掉 Air 6 的 **12V 电源线** 和 **背面 USB-A 线**，静置 5 秒放空残电；
    2. 用 USB-A 双公头线连接电脑主板 USB 口与 Air 6 背面白色 USB-A 口；
    3. 用取卡针顶住机身底部 `RESET` 小孔不松手 → 插上 12V 电源 → 默数 3 秒松开。
-6. 进度条走完弹出绿色 **`Download Ok`** 后，**务必先拔掉背面 USB-A 线**（防止电脑 USB 5V 倒灌导致卡预引导无法开机），再重插 12V 电源；首次开机初始化约需 **50–80 秒**，电脑设为自动获取 IP 后访问 `http://192.168.1.1`（用户名 `root`，密码留空）。
+6. 进度条走完弹出绿色 **`Download Ok`** 后，**务必先拔掉背面 USB-A 线并断电 5 秒**（防止电脑 USB 5V 倒灌导致卡预引导不亮灯），再单独插上 12V 电源：
+   - 通电约 **10 秒** 电源灯即亮**红灯**（表示内核已启动正在初始化）；
+   - 首次开机初始化约 **50–70 秒** 后电源灯自动转为**绿灯**，状态灯与 Wi-Fi 灯同步点亮；电脑设为自动获取 IP 后访问 `http://192.168.1.1`（用户名 `root`，密码留空）。
 
 ### 后续版本升级：在线 A/B OTA 一键升级（仅限已刷入本固件后）
 

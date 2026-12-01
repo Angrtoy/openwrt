@@ -62,16 +62,18 @@ This repository provides a turnkey **OpenWrt (Linux 6.18.65)** firmware distribu
 ### Initial Installation: SP Flash Tool V6.2124 (Only Recommended Method)
 
 1. Download the all-in-one SP Flash bundle from [**GitHub Releases (Latest)**](https://github.com/Angrtoy/openwrt/releases/latest):
-   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.01.zip`
+   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.02.zip`
    - *Or clone this repository and run `python3 unpack_sp_flash.py` (or double-click `一键生成SP线刷包_Windows双击运行.bat` on Windows) to verify and assemble the SP Flash folder locally.*
 2. Extract to a **pure ASCII path without spaces** (e.g., `C:\Air6_OpenWrt_SP_Flash`).
 3. First-time Windows users: run `1_Install_MTK_Driver.bat` (**on Windows 11, disable Windows Security → Core Isolation → Memory Integrity and reboot first**).
-4. Run `2_Start_SPFlashToolV6.bat`. It automatically pre-fills `download_agent/flash.xml` in **`Download Only`** mode (switch to **`Firmware Upgrade`** only if SPFT prompts a GPT layout change; **never open the `Format` tab or select `Format All`**), then click **`Download`**.
+4. Run `2_Start_SPFlashToolV6.bat`. It automatically pre-fills `download_agent/flash.xml` in **`Download Only`** mode (switch to **`Firmware Upgrade`** if migrating from a 44-partition layout such as `39Wrt` or if SPFT prompts a GPT layout change; **never open the `Format` tab or select `Format All`**), then click **`Download`**.
 5. **Enter MediaTek BROM mode reliably**:
    1. Unplug **both** the 12V power cable and the rear USB-A cable, then wait 5 seconds to discharge residual power.
    2. Connect a USB-A male-to-male cable between your PC motherboard USB port and the Air 6 rear white USB-A port.
    3. Hold down the bottom `RESET` pinhole button → plug in 12V power → count 3 seconds and release.
-6. After **`Download Ok`** appears, **unplug the rear USB-A cable FIRST** (preventing USB 5V back-feed from stalling boot), then power-cycle the 12V adapter. Wait **50–80 seconds** for first-boot initialization, set your PC to DHCP, and open `http://192.168.1.1` (`root`, empty password).
+6. After **`Download Ok`** appears, **unplug the rear USB-A cable FIRST and leave 12V unplugged for 5 seconds** (preventing USB 5V back-feed from stalling boot with dark LEDs), then plug in 12V power alone:
+   - The Power LED turns **RED within ~10s** (kernel booting & initializing);
+   - After **50–70s** on first boot, Power turns **GREEN** alongside Status & Wi-Fi LEDs. Set your PC to DHCP and open `http://192.168.1.1` (`root`, empty password).
 
 ### Future Upgrades: Online A/B OTA (Once Running This Firmware)
 

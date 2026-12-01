@@ -1,0 +1,23 @@
+#!/bin/sh
+# SoftBank Air 6 early boot LED indicator (runs at t~1-2s in preinit):
+# AW9523B defaults to all-off PWM mode after power-on; without this hook,
+# all front LEDs stay completely dark for 50-80s until S97air6-power-led.
+# Turn on Power RED (booting) immediately; S97air6-power-led flips it to GREEN once ready.
+do_air6_boot_led() {
+	[ -c /dev/i2c-2 ] || return 0
+	[ -x /usr/sbin/i2cget ] && [ -x /usr/sbin/i2cset ] || return 0
+	local id old
+	id=$(/usr/sbin/i2cget -y 2 0x5b 0x10 b 2>/dev/null || true)
+	[ "$id" = "0x23" ] || return 0
+	# Active-low P1_0=red(ON=0), P1_1=green(OFF=1) -> value=2 on bits 0..1; keep all other pins untouched
+	old=$(/usr/sbin/i2cget -y 2 0x5b 0x03 b 2>/dev/null || true)
+	case "$old" in 0x[0-9a-fA-F][0-9a-fA-F])
+		/usr/sbin/i2cset -y 2 0x5b 0x03 "$(( ($old & 252) | 2 ))" b 2>/dev/null || true ;; esac
+	old=$(/usr/sbin/i2cget -y 2 0x5b 0x13 b 2>/dev/null || true)
+	case "$old" in 0x[0-9a-fA-F][0-9a-fA-F])
+		/usr/sbin/i2cset -y 2 0x5b 0x13 "$(( ($old & 252) | 3 ))" b 2>/dev/null || true ;; esac
+	old=$(/usr/sbin/i2cget -y 2 0x5b 0x05 b 2>/dev/null || true)
+	case "$old" in 0x[0-9a-fA-F][0-9a-fA-F])
+		/usr/sbin/i2cset -y 2 0x5b 0x05 "$(( $old & 252 ))" b 2>/dev/null || true ;; esac
+}
+boot_hook_add preinit_main do_air6_boot_led

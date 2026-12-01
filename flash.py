@@ -29,7 +29,7 @@ STAGE1_IMAGES = [
     ("md1img.bin", "images/md1img.img.gz", 83886080, "434b0a1ebb729f7a0db84a92a1986c71a3a00587f2c1a8b75fa2d73e3a826caf"),
     ("md1dsp.bin", "images/md1dsp.img.gz", 10485760, "dcfd88be7b0c2a75cdaf8168f30ff50b4a8d13d63efe09d194f48136f2f5d1f7"),
     ("boot.bin", "images/boot_a.img.gz", 33554432, "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0"),
-    ("rootfs.bin", "images/rootfs.img.gz", 88080384, "9302be993966d6d43edbf82c210c1ac4db95a044a08f12c904c23d7b63849218"),
+    ("rootfs.bin", "images/rootfs.img.gz", 88080384, "4418787be6a6b9bcea1ff4c7535a6dab9d48b0f6439f88e1fefa0ad30f9f73ec"),
     ("qraw.bin", "images/qraw.img.gz", 3145728, "bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239"),
 ]
 

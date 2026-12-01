@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "Angrtoy/openwrt",
-  "releaseTag": "v26.12.01",
-  "version": "26.12.01",
-  "buildCode": 2026120101,
-  "releasedAt": "2026-12-01 14:06",
+  "releaseTag": "v26.12.02",
+  "version": "26.12.02",
+  "buildCode": 2026120102,
+  "releasedAt": "2026-12-01 19:07",
   "kernel": "6.18.65",
   "theme": "aurora",
   "languages": [
@@ -19,52 +19,52 @@
     "https://gh-proxy.com/"
   ],
   "title": {
-    "zh": "SoftBank Air6 OpenWrt v26.12.01（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
-    "en": "SoftBank Air6 OpenWrt v26.12.01 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
-    "ja": "SoftBank Air6 OpenWrt v26.12.01（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
+    "zh": "SoftBank Air6 OpenWrt v26.12.02（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
+    "en": "SoftBank Air6 OpenWrt v26.12.02 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
+    "ja": "SoftBank Air6 OpenWrt v26.12.02（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
   },
   "changelog": {
     "zh": [
-      "默认切换为 Aurora 现代主题，后台默认 auto 自动跟随浏览器语言，完整支持简体中文 / English / 日本語一键切换",
-      "内置零变砖 A/B 在线 OTA（系统 → Air6 固件）：自动匹配空闲备用槽、SHA-256 全链路校验、保留配置与 10 分钟硬件/网络三重自动回滚",
-      "集成迭代 9 原生 RSA-2048 合法签名 V86.P56 基带：6 LTE + 8 NR 全频段、n41 2496–2690MHz、欧版 Set 2 PA[15]+ETM[9] 100MHz 上行与 CA-218，零内存注入直连上线",
-      "SP Flash Tool 线刷包对齐最新 DA_BR.bin (0c6a814e) 与修复版 scatter 分区表，原厂锁 BL 机零报错一步刷入，严格保护本机 IMEI 与 RF 校准"
+      "【修复开机黑灯体验】新增 Preinit 早期电源红灯指示（通电 ~10 秒即亮红灯提示启动中，就绪后自动转绿），并解除 air6-status-led 被 5G 初始化/无卡等待锁阻塞长达 90 秒的问题，系统与 Wi-Fi 指示灯开机即亮",
+      "【原生 V86.P56 满血射频校准继承】新增 1 秒级一机一校出厂射频校准继承（apply-cal-native）：自动从本机出厂 B41/B1/B8/n77 NVRAM 派生并回填 n41/n78/n1/n8 RX/TX 校准，实测 n41 RSRP 提升 4–10 dB、MIMO 阶数与上行功控全面恢复（依然零 DRDI/CA 注入、lifetime=0）",
+      "【修复多频聚合锁频联动】修复挂有 Mode 0 绝对强锁时切换多频段组合（如 n41+n79 / n41+n28）未自动清除强锁导致异频聚合无法激活的问题；诊断导出同步支持原生校准状态校验",
+      "【SP Flash Tool 线刷包优化】flash.xml 清理为纯 ASCII 兼容格式，内置最新 DA_BR.bin (0c6a814e) 与 4K 对齐双槽镜像，100% 保护本机 IMEI 与出厂 RF 校准"
     ],
     "en": [
-      "Aurora set as default LuCI theme with automatic browser language detection (auto) supporting English, Japanese, and Simplified Chinese",
-      "Built-in zero-brick A/B online OTA updater (System -> Air6 Firmware) with GitHub + mirror fallback, end-to-end SHA-256 verification, config preservation, and 10-minute automatic rollback",
-      "Ships Iteration 9 natively RSA-2048 signed V86.P56 baseband: 6 LTE + 8 NR full-band, n41 2496-2690MHz, EU Set 2 PA[15]+ETM[9] 100MHz uplink, and CA-218 with zero DRAM injection",
-      "Turnkey SP Flash Tool V6.2124 bundle with updated DA_BR.bin (0c6a814e), 4K-aligned images, and PROTECTED nvdata/IMEI for zero-error flashing on stock locked SoftBank Air6 units"
+      "Early Boot LED Fix: added preinit Power RED indicator (~10s after power-on, transitions to GREEN when ready) and removed the 90s modem-lock stall in air6-status-led so Status & Wi-Fi LEDs light up immediately even without a SIM card",
+      "Native V86.P56 Per-Unit RF Calibration Inherit (apply-cal-native): derives n41/n78/n1/n8 RX & TX calibration in ~1s directly from each unit's factory B41/B1/B8/n77 NVRAM (+4 to +10 dB n41 RSRP, full MIMO & UL TX power control, zero DRDI/CA DRAM injection)",
+      "Multi-Band CA Lock Fix: automatically clears strict Mode 0 single-cell locks when switching to multi-band combinations (e.g., n41+n79 / n41+n28) and adds verify-cal-native to diagnostics",
+      "SP Flash Tool V6.2124 bundle updated with pure-ASCII flash.xml, DA_BR.bin (0c6a814e), and 4K-aligned dual-slot images protecting factory IMEI & RF calibration"
     ],
     "ja": [
-      "デフォルトテーマを Aurora に変更し、ブラウザ言語自動追従（auto）で日本語・英語・簡体字中国語の 3 言語に完全対応",
-      "ゼロブリック A/B オンライン OTA 更新（システム → Air6 ファームウェア）を実装：待機スロット専用書込・SHA-256 検証・設定保持・10 分間自動ロールバック対応",
-      "ネイティブ RSA-2048 署名 V86.P56 ベースバンド（6 LTE + 8 NR フルバンド、n41 2496–2690MHz、100MHz 上り最適化、CA-218）を内蔵しゼロ DRAM 注入で高速起動",
-      "最新 DA_BR.bin (0c6a814e) と 4K アライメント済み SP Flash Tool V6.2124 一括書き込みパッケージにより純正未改造 SoftBank Air6 へ安全に書き込み可能（IMEI・RF 校正を保護）"
+      "起動時 LED 消灯問題の修正：preinit 段階で電源赤 LED を即時点灯（通電約 10 秒で起動中表示→準備完了で緑へ切替）し、air6-status-led がモデム初期化／SIM 未挿入待機で最大 90 秒ブロックされる不具合を解消",
+      "ネイティブ V86.P56 端末固有 RF 校正継承（apply-cal-native）：各端末の純正 B41/B1/B8/n77 NVRAM から n41/n78/n1/n8 の RX/TX 校正を約 1 秒で自動生成・適用（n41 RSRP +4〜10 dB 改善、ゼロ DRAM 注入維持）",
+      "マルチバンド CA ロック連携修正：Mode 0 強ロック中に複数バンド（n41+n79 等）へ切り替えた際に自動で強ロックを解除し異周波 CA を有効化、診断出力にもネイティブ校正検証を追加",
+      "SP Flash Tool V6.2124 パッケージ改善：flash.xml を純 ASCII 化し、DA_BR.bin (0c6a814e) と 4K アライメント済みイメージで IMEI・RF 校正を 100% 保護"
     ]
   },
   "assets": {
     "slot_a": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.01-slot-a-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.01/openwrt-air6-k6.18.65-v26.12.01-slot-a-sysupgrade.tar.gz",
-      "size": 95023043,
-      "sha256": "84bc9aabc47f516ac5f75387316fe3e92cb1bcac4cad2f01727a016547978599",
+      "filename": "openwrt-air6-k6.18.65-v26.12.02-slot-a-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.02/openwrt-air6-k6.18.65-v26.12.02-slot-a-sysupgrade.tar.gz",
+      "size": 95026686,
+      "sha256": "0465a0791bca9d9846bbb1e189591d26164d721542267283a167f8cba86b6105",
       "boot_sha256": "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0",
-      "rootfs_sha256": "9302be993966d6d43edbf82c210c1ac4db95a044a08f12c904c23d7b63849218",
+      "rootfs_sha256": "4418787be6a6b9bcea1ff4c7535a6dab9d48b0f6439f88e1fefa0ad30f9f73ec",
       "rootfs_size": 88080384
     },
     "slot_b": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.01-slot-b-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.01/openwrt-air6-k6.18.65-v26.12.01-slot-b-sysupgrade.tar.gz",
-      "size": 95023041,
-      "sha256": "0297786dce56d4895cfcf53ecfeb1176864bd653962793bacea49ffe58d29333",
+      "filename": "openwrt-air6-k6.18.65-v26.12.02-slot-b-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.02/openwrt-air6-k6.18.65-v26.12.02-slot-b-sysupgrade.tar.gz",
+      "size": 95026683,
+      "sha256": "1f1b592498f4ea57236cbf807bd0db416378b92e02ebd3febfdb5880733549b0",
       "boot_sha256": "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf",
-      "rootfs_sha256": "9302be993966d6d43edbf82c210c1ac4db95a044a08f12c904c23d7b63849218",
+      "rootfs_sha256": "4418787be6a6b9bcea1ff4c7535a6dab9d48b0f6439f88e1fefa0ad30f9f73ec",
       "rootfs_size": 88080384
     },
     "modem_b": {
       "filename": "md1img_b-v86p56-native-iter9.img.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.01/md1img_b-v86p56-native-iter9.img.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.02/md1img_b-v86p56-native-iter9.img.gz",
       "size": 24036444,
       "sha256": "0e7253a6326bb64774701ea330baa57a8a76ecca224551ea5ce73d8540746784",
       "raw_size": 83886080,

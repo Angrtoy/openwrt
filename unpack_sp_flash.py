@@ -31,7 +31,7 @@ BOOT_A_SHA = "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0"
 BOOT_B_SIZE = 33554432
 BOOT_B_SHA = "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf"
 ROOTFS_SIZE = 88080384
-ROOTFS_SHA = "9302be993966d6d43edbf82c210c1ac4db95a044a08f12c904c23d7b63849218"
+ROOTFS_SHA = "4418787be6a6b9bcea1ff4c7535a6dab9d48b0f6439f88e1fefa0ad30f9f73ec"
 MD1IMG_B_SIZE = 83886080
 MD1IMG_B_SHA = "da4ae1b67fadfcf3c420ad601181801695bc8fbf2fee895f03118a663595f46b"
 
@@ -107,11 +107,12 @@ def build_guide_txt(out_dir: Path, flash_xml: Path) -> str:
         "   ② 将 USB-A 双公头刷机线插在电脑主板 USB 口与 Air6 背面白色 USB-A 口之间；\n"
         "   ③ 用取卡针顶住机身底部 RESET 小孔不松手 -> 插上 12V 电源 -> 默数 3 秒松开！\n\n"
         "4. 进度条走完弹出绿色对勾 Download Ok (√) 后:\n"
-        "   先拔掉背面 USB-A 线，再重插一次 12V 电源开机，等待约 50 秒进入系统：\n"
+        "   务必先拔掉背面 USB-A 线并断电 5 秒，再单插 12V 电源开机：\n"
+        "   - 指示灯时序    : 通电约 10 秒电源灯亮红灯（启动初始化中）-> 首次约 50-70 秒自动转绿灯并点亮状态/Wi-Fi 灯\n"
         "   - 管理后台 (默认 Aurora 主题): http://192.168.1.1 (用户名 root，密码留空直接登录)\n"
         "   - 界面语言      : 默认 auto 自动跟随浏览器 (完整支持 简体中文 / English / 日本語)\n"
         "   - 在线 A/B OTA  : 后台「系统 -> Air6 固件」一键检查并无损升级至备用槽位\n"
-        "   - 默认 Wi-Fi    : QWRT_5G / QWRT_2.4G (密码 12345678)\n"
+        "   - 默认 Wi-Fi    : QWRT_MLO / QWRT_5G / QWRT_2.4G (密码 12345678)\n"
         "   - 默认基带 (Slot B): 原生 RSA-2048 合法签名 V86.P56 迭代 9 (全频段 + n41 2496-2690MHz + 欧版 PA[15]/ETM[9] + CA-218，零内存注入开机直连)\n"
         "   - 备用兜底 (Slot A): 原厂签名 V109.P23 完整保留\n"
         "====================================================================\n"

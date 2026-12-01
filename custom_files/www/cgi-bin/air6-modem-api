@@ -5578,8 +5578,10 @@ function RF_LOCK.apply_band_restriction(req_codes, cur_m)
 		return false, false, "请至少选择 1 个 5G 频段", nil
 	end
 
-	-- Clear active cell lock if it targets a band excluded from req_set
+	-- Clear active cell lock if it targets an excluded band OR if a strict Mode 0 hard lock
+	-- would block inter-band CA when the user explicitly selects a multi-band combination (>=2 bands).
 	local cleared_lock = false
+	local cleared_reason = ""
 	local cur_lck = RF_LOCK.parse_emmchlck(at_cmd("AT+EMMCHLCK?"))
 	if cur_lck.locked then
 		local lck_bn = cur_lck.bandNum
@@ -5591,6 +5593,12 @@ function RF_LOCK.apply_band_restriction(req_codes, cur_m)
 			at_cmd("AT+EMMCHLCK=0")
 			RF_LOCK.clear_cell_uci()
 			cleared_lock = true
+			cleared_reason = "cleared_conflict_lock"
+		elseif #req_list >= 2 and cur_lck.lockType == 0 then
+			at_cmd("AT+EMMCHLCK=0")
+			RF_LOCK.clear_cell_uci()
+			cleared_lock = true
+			cleared_reason = "cleared_strict_lock_for_ca"
 		end
 	end
 
@@ -5665,7 +5673,7 @@ function RF_LOCK.apply_band_restriction(req_codes, cur_m)
 		ensure_registration_and_wan(true, true, 6, 10)
 		m = collect_modem_cached(true)
 	end
-	return true, false, cleared_lock and "cleared_conflict_lock" or "", m
+	return true, false, cleared_lock and cleared_reason or "", m
 end
 
 -- Safe target cell/frequency switch:
@@ -7190,7 +7198,12 @@ elseif action == "set_bandlock" then
 		end
 		RF_LOCK.save_band_uci((m and m.nrBandsLocked) or body.bands)
 		local locked_str = table.concat((m and m.nrBandsLocked) or {}, "/")
-		local extra = (note_or_err == "cleared_conflict_lock") and "（已自动解除原跨频段小区锁）" or ""
+		local extra = ""
+		if note_or_err == "cleared_conflict_lock" then
+			extra = "（已自动解除原跨频段小区锁）"
+		elseif note_or_err == "cleared_strict_lock_for_ca" then
+			extra = "（已自动解除原绝对强锁以启用多频段聚合）"
+		end
 		send_json(200, {
 			ok = true,
 			message = string.format(
@@ -8334,8 +8347,13 @@ elseif action == "system_action" or action == "system_maint" then
 					vn_rc=$?
 					printf '%s\n' "$vn_out" | grep -v '^\[ccci_lib\]' | tail -n 15
 					echo "verify_normal_rc=$vn_rc"
+				elif [ -x /usr/lib/air6-nr/n41_native_runner ]; then
+					vc_out=$(/usr/lib/air6-nr/n41_native_runner verify-cal-native 2>&1)
+					vc_rc=$?
+					printf '%s\n' "$vc_out" | grep -v '^\[ccci_lib\]' | tail -n 15
+					echo "verify_cal_native_rc=$vc_rc"
 				else
-					echo "verify_normal: skipped (runner or current symlink absent)"
+					echo "verify_normal: skipped (runner absent)"
 				fi
 				echo "--- RF NVRAM & N41 asset checksums ---"
 				md5sum /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NL06_001 /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001 /data/NLCA_001_2cc /usr/lib/air6-nr/n41_derived_rx.profile /var/run/.air6_vlt/n41_native_runner 2>/dev/null
@@ -9123,9 +9141,15 @@ elseif action == "optimize_cellular" then
 			end
 			cur_m = m_after or collect_modem_cached(true)
 			local locked_str = table.concat(cur_m.nrBandsLocked or req_bands, " + ")
+			local lock_extra = ""
+			if note_or_err == "cleared_conflict_lock" then
+				lock_extra = "（已自动解除原跨频段小区锁）"
+			elseif note_or_err == "cleared_strict_lock_for_ca" then
+				lock_extra = "（已自动解除原绝对强锁以启用多频段聚合）"
+			end
 			local switched_msg = string.format(
-				"频段组合已精准生效：当前仅启用 %s，已驻留 %s 频点 %d / PCI %d (%d MHz)",
-				locked_str, tostring(cur_m.band or "5G"), tonumber(cur_m.arfcn) or 0, tonumber(cur_m.pci) or 0, tonumber(cur_m.bwMhz) or 0
+				"频段组合已精准生效：当前仅启用 %s，已驻留 %s 频点 %d / PCI %d (%d MHz)%s",
+				locked_str, tostring(cur_m.band or "5G"), tonumber(cur_m.arfcn) or 0, tonumber(cur_m.pci) or 0, tonumber(cur_m.bwMhz) or 0, lock_extra
 			)
 			local pref_a = tonumber(body.preferredArfcn) or 0
 			if body.switchPrimary and pref_a > 0 and cur_m.simReady and cur_m.radioOn then

@@ -234,7 +234,7 @@ if [ ! -f "$backup" ]; then
     done >"$backup.tmp"
     mv "$backup.tmp" "$backup"
 fi
-while [ -d /tmp/air6-b3-apply.lock ] || [ -d /tmp/air6-nr-worker.lock ]; do sleep 2; done
+# Do not block Status/Wi-Fi LED startup on modem worker locks; modem_ipc_ready() already gates all AT queries.
 previous=
 prepared=0
 while :; do

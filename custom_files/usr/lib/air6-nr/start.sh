@@ -415,8 +415,37 @@ epb_cap=$(at 'AT+EPBSEH=?' 5 | grep '^+EPBSEH:' | head -n 1)
 if ! "$n41_bin" verify-normal "$state/current" >/dev/null 2>&1 && printf '%s' "$epb_cap" | grep -qi '"0800008500000300","080000850000010000007000"'; then
     md_prof=$(at 'AT+CGMR' 5 | grep -Eo 'V[0-9]+\.P[0-9]+' | head -n 1)
     [ -n "$md_prof" ] || md_prof="V86.P56"
-    log "native fullband+CA modem ROM active ($md_prof, PA15+ETM9+CA218); skipping DRAM injection"
     rm -f "$state/current"
+    cal_rc=0
+    if "$n41_bin" verify-cal-native >/dev/null 2>&1; then
+        log "native fullband+CA modem ROM active ($md_prof, PA15+ETM9+CA218); per-unit RF cal already active"
+    else
+        log "native fullband+CA modem ROM active ($md_prof); inheriting same-unit factory RF cal (n41/n78/n1/n8 + B3/B28)"
+        ifdown wan >/dev/null 2>&1 || true
+        ql_datacall --data_call_deact 1 >/dev/null 2>&1 || true
+        at "AT+COPS=2" 20 >/dev/null
+        at "AT+CFUN=0" 30 >/dev/null
+        for _cf in 1 2 3 4 5 6; do
+            if at "AT+CFUN?" 5 | grep -Eq '^\+CFUN: *0([^0-9]|$)'; then break; fi
+            [ "$_cf" = "3" ] && at "AT+CFUN=0" 20 >/dev/null
+            sleep 1
+        done
+        cal_rc=1
+        for _ac in 1 2 3; do
+            "$n41_bin" apply-cal-native >/dev/null 2>&1 && { cal_rc=0; break; } || cal_rc=$?
+            [ "$cal_rc" = "60" ] && sleep 2 || break
+        done
+        at "AT+EMETACFG=0" 10 >/dev/null || true
+        at "AT+CFUN=1" 30 >/dev/null
+        wait_sim 30 || true
+        if [ "$cal_rc" = "0" ]; then
+            for _vc in 1 2 3; do
+                "$n41_bin" verify-cal-native >/dev/null 2>&1 && { cal_rc=0; break; } || cal_rc=$?
+                [ "$cal_rc" = "60" ] && sleep 2 || break
+            done
+        fi
+        log "native ROM per-unit RF cal inherit finished (cal_rc=$cal_rc)"
+    fi
     if ! at "AT+CFUN?" 5 | grep -Eq '^\+CFUN: *1([^0-9]|$)'; then
         at "AT+CFUN=1" 30 >/dev/null
         wait_sim 30 || true
@@ -425,7 +454,7 @@ if ! "$n41_bin" verify-normal "$state/current" >/dev/null 2>&1 && printf '%s' "$
     at 'AT+ECAINFO=1' 5 >/dev/null
     sync_carrier_epbseh
     at "AT+ESBP=1,1533,1,1" 10 >/dev/null
-    printf 'boot=%s state=native_rom arch=NATIVE_CA218_FULLBAND profile=%s verify_rc=0 carrier=%s ts=%s\n' "$boot" "$md_prof" "$carrier" "$(date '+%Y-%m-%d_%H:%M:%S')" >"$n41_status_file"
+    printf 'boot=%s state=native_rom_cal arch=NATIVE_CA218_FULLBAND profile=%s verify_rc=%s carrier=%s ts=%s\n' "$boot" "$md_prof" "$cal_rc" "$carrier" "$(date '+%Y-%m-%d_%H:%M:%S')" >"$n41_status_file"
 elif [ -L "$state/current" ] && "$n41_bin" verify-normal "$state/current" >/dev/null 2>&1; then
     md_prof="V86.P56"
     [ -f "$state/current/md_profile" ] && md_prof=$(tr -d '\000\r\n' <"$state/current/md_profile" 2>/dev/null || echo "V86.P56")

@@ -89,7 +89,7 @@ $Images = @(
     @{ Dst = "tee.img";           Src = "images\tee.img.gz";               Size = 1048576;   Sha = "c32c04c509bb5f601f1ec35006fb848dcbc42d821d994938baaf722dbb4eb0b2"; Pad4K = $false },
     @{ Dst = "boot_a.img";        Src = "images\boot_a.img.gz";            Size = 33554432;  Sha = "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0"; Pad4K = $false },
     @{ Dst = "boot_b.img";        Src = "images\boot_b.img.gz";            Size = 33554432;  Sha = "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf"; Pad4K = $false },
-    @{ Dst = "rootfs.img";        Src = "images\rootfs.img.gz";            Size = 88080384;  Sha = "9302be993966d6d43edbf82c210c1ac4db95a044a08f12c904c23d7b63849218"; Pad4K = $false },
+    @{ Dst = "rootfs.img";        Src = "images\rootfs.img.gz";            Size = 88080384;  Sha = "4418787be6a6b9bcea1ff4c7535a6dab9d48b0f6439f88e1fefa0ad30f9f73ec"; Pad4K = $false },
     @{ Dst = "qraw.img";          Src = "images\qraw.img.gz";              Size = 3145728;   Sha = "bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239"; Pad4K = $false },
     @{ Dst = "userdata_init.img"; Src = "tools\spft\userdata_init.img.gz"; Size = 16777216;  Sha = "378348087a4325f837a042520da18f464ea4720ac0fc4d95b43412ff78a751b4"; Pad4K = $false }
 )
@@ -254,9 +254,11 @@ $GuideTxt = @"
 3. 进刷机模式三步手法:
    ① 同时拔掉 12V 电源线 和 背面 USB-A 线，静置 5 秒断残电！
    ② 插上电脑与 Air6 背面白色 USB-A 口的双公头刷机线；
-   ③ 顶住底部 RESET 小孔插上 12V 电源 3 秒松开 -> 绿勾完成后拔掉 USB 线重插电开机！
+   ③ 顶住底部 RESET 小孔插上 12V 电源 3 秒松开 -> 绿勾完成后，务必先拔掉 USB-A 线并断电 5 秒再单插 12V 电源！
+      (如原机刷过 44 分区 39Wrt，请改选 Firmware Upgrade 再点 Download)
 
-4. 重启后访问 http://192.168.1.1 (用户名 root，密码留空直接登录，Wi-Fi: QWRT_5G 密码 12345678)
+4. 通电约 10 秒电源灯亮红灯（启动中），首次初始化约 50-70 秒转绿灯并点亮状态/Wi-Fi 灯；
+   访问 http://192.168.1.1 (用户名 root，密码留空直接登录，Wi-Fi: QWRT_MLO 密码 12345678)
 ====================================================================
 "@
 [IO.File]::WriteAllText((Join-Path $OutDir "README_必看SP线刷三步说明.txt"), $GuideTxt, [System.Text.Encoding]::UTF8)
