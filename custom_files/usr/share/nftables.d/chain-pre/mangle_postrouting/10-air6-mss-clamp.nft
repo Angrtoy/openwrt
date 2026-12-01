@@ -1,1 +1,2 @@
-oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp"
+oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp";
+

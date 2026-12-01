@@ -6854,7 +6854,7 @@ if action == "save_wifi" then
 	for _, dev_sec in ipairs({ "MT7990_1_1", "MT7990_1_2", "MT7990_1_3" }) do
 		if u:get("wireless", dev_sec) then
 			u:set("wireless", dev_sec, "vow_airtime_fairness_en", "0")
-			u:set("wireless", dev_sec, "vow_ex_en", "0")
+			u:set("wireless", dev_sec, "vow_ex_en", "1")
 		end
 	end
 	if not u:commit("wireless") then
@@ -7672,7 +7672,7 @@ elseif action == "save_lan" then
 			u:set("dhcp", s[".name"], "cachesize", "4096")
 			u:set("dhcp", s[".name"], "rebind_protection", "0")
 			u:set("dhcp", s[".name"], "nonegcache", "1")
-			u:set("dhcp", s[".name"], "min_cache_ttl", "60")
+			u:set("dhcp", s[".name"], "min_cache_ttl", "0")
 			u:set("dhcp", s[".name"], "filter_aaaa", (not oc_en and ra_now == "disabled") and "1" or "0")
 		end)
 		u:commit("network")
@@ -8065,7 +8065,7 @@ elseif action == "system_action" or action == "system_maint" then
 		for _, dev_sec in ipairs({ "MT7990_1_1", "MT7990_1_2", "MT7990_1_3" }) do
 			if u:get("wireless", dev_sec) then
 				u:set("wireless", dev_sec, "vow_airtime_fairness_en", "0")
-				u:set("wireless", dev_sec, "vow_ex_en", "0")
+				u:set("wireless", dev_sec, "vow_ex_en", "1")
 			end
 		end
 		u:commit("wireless")
@@ -8141,7 +8141,7 @@ elseif action == "system_action" or action == "system_maint" then
 			u:set("dhcp", s[".name"], "cachesize", "4096")
 			u:set("dhcp", s[".name"], "rebind_protection", "0")
 			u:set("dhcp", s[".name"], "nonegcache", "1")
-			u:set("dhcp", s[".name"], "min_cache_ttl", "60")
+			u:set("dhcp", s[".name"], "min_cache_ttl", "0")
 			u:set("dhcp", s[".name"], "filter_aaaa", "1")
 			u:set("dhcp", s[".name"], "strictorder", "0")
 			u:set("dhcp", s[".name"], "allservers", "1")

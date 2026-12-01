@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "Angrtoy/openwrt",
-  "releaseTag": "v26.12.03",
-  "version": "26.12.03",
-  "buildCode": 2026120103,
-  "releasedAt": "2026-12-01 20:38",
+  "releaseTag": "v26.12.04",
+  "version": "26.12.04",
+  "buildCode": 2026120201,
+  "releasedAt": "2026-12-02 06:05",
   "kernel": "6.18.65",
   "theme": "aurora",
   "languages": [
@@ -19,52 +19,52 @@
     "https://gh-proxy.com/"
   ],
   "title": {
-    "zh": "SoftBank Air6 OpenWrt v26.12.03（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
-    "en": "SoftBank Air6 OpenWrt v26.12.03 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
-    "ja": "SoftBank Air6 OpenWrt v26.12.03（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
+    "zh": "SoftBank Air6 OpenWrt v26.12.04（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
+    "en": "SoftBank Air6 OpenWrt v26.12.04 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
+    "ja": "SoftBank Air6 OpenWrt v26.12.04（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
   },
   "changelog": {
     "zh": [
-      "【修复 WebUI 在线检查更新报错】修复 luci.air6firmware 中 POSIX 正则转义导致点击「检查在线更新」误报 Invalid manifest URL 的问题，同时加快国内镜像回退响应并保留 LED/MLO 配置",
-      "【修复开机黑灯体验】内置 Preinit 早期电源红灯指示（通电 ~10 秒即亮红灯提示启动中，就绪后自动转绿），解除 air6-status-led 90 秒锁阻塞，状态灯与 Wi-Fi 灯开机即亮",
-      "【原生 V86.P56 满血射频校准继承】开机 ~1 秒从本机出厂 B41/B1/B8/n77 NVRAM 派生并回填 n41/n78/n1/n8 RX/TX 校准，实测 n41 RSRP 提升 4–10 dB、MIMO 与上行功控恢复满血（零 DRDI/CA 注入）",
-      "【修复多频聚合锁频联动】挂有 Mode 0 绝对强锁时切换多频段组合（n41+n79 / n41+n28 等）自动解除强锁以恢复异频聚合；诊断导出纳入原生校准在线校验"
+      "【核心修复：n41 全频段 TX 频率轴（2496–2690 MHz）+ n78 TX 3×49 PA 结构校准】修正 apply-cal-native 将原厂软银 B41（2535–2655 MHz）按真实 3×49 PA 模式结构体精准映射到 n41 全频段 2496–2690 MHz 发射轴，并彻底修复旧版 derive_tx() 破坏 n78 PA 档位标签的问题；verify-cal-native 同步校验发射轴与 PA 标签并自动自愈",
+      "【5G 直播/视频防卡顿补强（QUIC MTU 1420 + 向下 MSS 1360 + DNS CDN 解锁）】当运营商未下发 MTU（v4_mtu=0 退回 1500B）时自动将活跃 ccmni* 限制为 1420 消除 HTTP/3 QUIC 直播流分片黑洞（保留运营商已下发的 1432 等 MTU 及 LAN 1500B）；双向 MSS 1360 改为 1361-65535 只向下钳制不抬高 VPN 小 MSS；dnsmasq min_cache_ttl 改为 0 防止直播 CDN 边缘节点被锁死",
+      "【优化 n41 百兆主载波开机锚定】将 auto-100MHz 回测驻网等待从 12 秒延长至 20 秒，降低开机附着 n41（504990）超时误回退到 n28 的概率；清理 ip/inet nft-qos 残留表",
+      "【完整保留 v26.12.03 特性】在线 OTA 检查/镜像加速、早期电源红/绿灯与完整原生签名 V86.P56 全频段+CA-218 基带"
     ],
     "en": [
-      "WebUI Online OTA Fix: fixed POSIX ERE regex escaping in luci.air6firmware that caused 'Invalid manifest URL' when clicking Check for Updates; sped up mirror fallback and preserved air6_led/air6_mlo configs",
-      "Early Boot LED Fix: preinit Power RED indicator (~10s after power-on -> GREEN when ready) and unblocked air6-status-led so Status & Wi-Fi LEDs light up immediately",
-      "Native V86.P56 Per-Unit RF Calibration Inherit (apply-cal-native): derives n41/n78/n1/n8 RX & TX calibration in ~1s from factory B41/B1/B8/n77 NVRAM (+4 to +10 dB n41 RSRP, zero DRDI/CA DRAM injection)",
-      "Multi-Band CA Lock Fix: automatically clears strict Mode 0 single-cell locks when switching to multi-band combinations and includes verify-cal-native in diagnostics"
+      "Full-Band n41 TX Axis (2496-2690 MHz) & n78 3x49 PA Calibration Fix: upgraded apply-cal-native to interpolate factory B41 (2535-2655 MHz) TX calibration onto the live full-band 2496-2690 MHz n41 axis using the exact 3x49 PA mode layout, fixing n78 PA mode tag corruption with automatic self-healing in verify-cal-native",
+      "5G Video/Live Anti-Stall Hardening: automatically caps broken default 1500B cellular WAN MTU to 1420 to prevent HTTP/3 QUIC fragmentation blackholes (preserving carrier-negotiated MTUs like 1432 and 1500B br-lan), restricts bidirectional MSS 1360 clamp to 1361-65535 (VPN-safe), and sets dnsmasq min_cache_ttl=0 for live CDN agility",
+      "Improved 100 MHz Primary Carrier Boot Anchor: extended auto-100MHz Mode 2 registration window from 12s to 20s to avoid premature fallback to n28, and cleaned both ip/inet nft-qos tables",
+      "Includes all v26.12.03 fixes: WebUI OTA mirror fallback, early boot Power RED/GREEN LED, and native signed V86.P56 full-band + CA-218 modem"
     ],
     "ja": [
-      "WebUI オンライン OTA エラー修正：luci.air6firmware の POSIX 正規表現バグにより「更新を確認」で Invalid manifest URL になる不具合を修正、ミラー切替を高速化し LED/MLO 設定保持を追加",
-      "起動時 LED 消灯問題の修正：preinit 段階で電源赤 LED を即時点灯（通電約 10 秒で起動中表示→完了で緑へ切替）、air6-status-led の 90 秒ブロックを解消",
-      "ネイティブ V86.P56 端末固有 RF 校正継承（apply-cal-native）：各端末の純正 B41/B1/B8/n77 NVRAM から n41/n78/n1/n8 RX/TX 校正を約 1 秒で自動適用（n41 RSRP +4〜10 dB 改善）",
-      "マルチバンド CA ロック連携修正：Mode 0 強ロック中に複数バンドへ切り替えた際に自動で強ロックを解除し異周波 CA を有効化"
+      "n41 全帯域 TX 周波数軸（2496–2690 MHz）＆ n78 3×49 PA 構造校正修正：apply-cal-native を更新し、純正 B41（2535–2655 MHz）TX 校正を正確な 3×49 PA 構造で n41 全帯域 2496–2690 MHz へ補間するとともに n78 の PA モードタグ破損を修正（verify-cal-native による自動検証・修復対応）",
+      "5G 動画・ライブ配信の途切れ防止強化：キャリア未通知時の 1500B ccmni MTU を自動で 1420 へ制限し HTTP/3 QUIC ブラックホールを解消（1432 等のキャリア指定 MTU と LAN 1500B は維持）、双方向 MSS 1360 クランプを 1361-65535 限定化、dnsmasq min_cache_ttl=0 で CDN 切替を最適化",
+      "100MHz プライマリキャリア起動アンカー改善：auto-100MHz 登録待機を 12 秒→20 秒へ延長し n28 への早期フォールバックを低減、ip/inet nft-qos テーブルを確実に削除",
+      "v26.12.03 の全機能（WebUI OTA、起動時電源赤→緑 LED、ネイティブ署名 V86.P56 全帯域+CA-218 モデム）を継承"
     ]
   },
   "assets": {
     "slot_a": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.03-slot-a-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.03/openwrt-air6-k6.18.65-v26.12.03-slot-a-sysupgrade.tar.gz",
-      "size": 95026831,
-      "sha256": "5d8e1273d503792e4e2c4bfd41e445b717d6f1ed2551b1dc69b0bd02af14c8e3",
+      "filename": "openwrt-air6-k6.18.65-v26.12.04-slot-a-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/openwrt-air6-k6.18.65-v26.12.04-slot-a-sysupgrade.tar.gz",
+      "size": 95027314,
+      "sha256": "5e026c94db2e891f8ee353a4efc4745880db4a372178df32b6ee0f926dae791b",
       "boot_sha256": "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0",
-      "rootfs_sha256": "504d2b5d2d60296a53f3db2bb5eff9f1b0baad45a397389a7267b4d50f603db8",
+      "rootfs_sha256": "faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54",
       "rootfs_size": 88080384
     },
     "slot_b": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.03-slot-b-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.03/openwrt-air6-k6.18.65-v26.12.03-slot-b-sysupgrade.tar.gz",
-      "size": 95026826,
-      "sha256": "73d6e6f94d5438366539bcdcdeb86a7246767df362e643faf28d8b3a4b435800",
+      "filename": "openwrt-air6-k6.18.65-v26.12.04-slot-b-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/openwrt-air6-k6.18.65-v26.12.04-slot-b-sysupgrade.tar.gz",
+      "size": 95027313,
+      "sha256": "7e13694093de167648fd3fe50d3cc2f25309287277b2d235362131383f43f990",
       "boot_sha256": "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf",
-      "rootfs_sha256": "504d2b5d2d60296a53f3db2bb5eff9f1b0baad45a397389a7267b4d50f603db8",
+      "rootfs_sha256": "faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54",
       "rootfs_size": 88080384
     },
     "modem_b": {
       "filename": "md1img_b-v86p56-native-iter9.img.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.03/md1img_b-v86p56-native-iter9.img.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/md1img_b-v86p56-native-iter9.img.gz",
       "size": 24036444,
       "sha256": "0e7253a6326bb64774701ea330baa57a8a76ecca224551ea5ce73d8540746784",
       "raw_size": 83886080,

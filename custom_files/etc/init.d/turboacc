@@ -470,8 +470,8 @@ EODHCPD
 	# 2. Permanent fw4 MSS 1360 drop-in
 	mkdir -p /usr/share/nftables.d/chain-pre/mangle_forward /usr/share/nftables.d/chain-pre/mangle_postrouting
 	if [ "$mss_clamp" -eq 1 ]; then
-		printf 'tcp flags & (syn | rst) == syn tcp option maxseg size set 1360 comment "Air6 5G GTP/Clash bidirectional MSS clamp"\n' > /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft
-		printf 'oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp"\n' > /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
+		printf 'tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G GTP/Clash bidirectional MSS clamp";\n' > /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft
+		printf 'oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp";\n' > /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
 	else
 		rm -f /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
 	fi
@@ -582,8 +582,9 @@ EOF
 			/etc/init.d/"$bsvc" disable >/dev/null 2>&1 || true
 		fi
 	done
-	nft delete table inet nft-qos-monitor 2>/dev/null || true
-	nft delete table inet nft-qos-dynamic 2>/dev/null || true
+	for _qt in "ip nft-qos-monitor" "inet nft-qos-monitor" "ip nft-qos-dynamic" "inet nft-qos-dynamic" "ip nft-qos-static" "inet nft-qos-static"; do
+		nft delete table $_qt 2>/dev/null || true
+	done
 	rm -rf /root/air6-bootlogs 2>/dev/null || true
 	if [ -x /etc/init.d/air6-netwatch ]; then
 		/etc/init.d/air6-netwatch enable >/dev/null 2>&1 || true
@@ -633,7 +634,7 @@ EOF
 		fi
 		if [ "$dns_cache" -eq 1 ]; then
 			want_cs="4096"
-			want_ttl="60"
+			want_ttl="0"
 		fi
 		if [ "$fa_auto" -eq 1 ] && [ "$(uci -q get dhcp.lan.ra 2>/dev/null)" = "disabled" ]; then
 			want_fa="1"

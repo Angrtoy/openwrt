@@ -79,7 +79,7 @@ case "$ACTIVE_SLOT" in
 esac
 
 # ROOTFS_SIZE MUST be 64 KiB (65536) aligned so it matches fstools rootdisk_driver offset to the exact byte!
-ROOTFS_EXP_SHA="504d2b5d2d60296a53f3db2bb5eff9f1b0baad45a397389a7267b4d50f603db8"
+ROOTFS_EXP_SHA="faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54"
 ROOTFS_SIZE=88080384
 
 if [ -n "$ROOT_PART" ] && [ "$ROOT_PART" = "$TARGET_ROOT_DEV" ]; then

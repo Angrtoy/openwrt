@@ -672,7 +672,7 @@ if [ "$reg" = "1" ] && [ "$applied_persist_lock" = "0" ] && [ "$rf_auto100" != "
                     sleep 1
                     at "AT+CFUN=1" 15 >/dev/null
                     pref_reg=0
-                    for _pi in 1 2 3 4 5 6; do
+                    for _pi in 1 2 3 4 5 6 7 8 9 10; do
                         sleep 2
                         if at "AT+C5GREG?" 5 | grep -Eq '^\+C5GREG: *[0-9]+,(1|5)(,|$)'; then
                             pref_reg=1; break

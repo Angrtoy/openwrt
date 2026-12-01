@@ -270,7 +270,7 @@ flash_and_verify boot_a       "$BOOT_A_SIZE" "$BOOT_A_EXP_SHA" /dev/mmcblk0p25
 flash_and_verify boot_b       "$BOOT_B_SIZE" "$BOOT_B_EXP_SHA" /dev/mmcblk0p38
 flash_and_verify qraw         3145728   bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239 /dev/mmcblk0p42
 
-ROOTFS_EXP_SHA="504d2b5d2d60296a53f3db2bb5eff9f1b0baad45a397389a7267b4d50f603db8"
+ROOTFS_EXP_SHA="faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54"
 ROOTFS_SIZE=88080384
 DEFERRED_ROM_DEV=""
 

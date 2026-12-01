@@ -85,12 +85,20 @@ heal_dead_proxy_dns() {
 guard_mt7990_and_bridge() {
 	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf ] && echo 0 > /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf 2>/dev/null || true
 	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf 2>/dev/null || true
-	local d
+	local d cfg_mtu wdev cur_mtu
 	for d in /sys/class/net/air6-mld* /sys/class/net/ap-mld* /sys/class/net/phy*-ap* /sys/class/net/wlan* /sys/class/net/ra*; do
 		[ -e "$d" ] || continue
 		[ -w "$d/brport/multicast_to_unicast" ] && echo 0 > "$d/brport/multicast_to_unicast" 2>/dev/null || true
 		[ -w "$d/brport/hairpin_mode" ] && echo 0 > "$d/brport/hairpin_mode" 2>/dev/null || true
 	done
+	cfg_mtu="$(uci -q get network.wan.mtu 2>/dev/null || echo 1500)"
+	case "$cfg_mtu" in ''|*[!0-9]*) cfg_mtu=1500 ;; esac
+	wdev="$(get_wan_dev)"
+	if [ "$cfg_mtu" -ge 1500 ] && [ -n "$wdev" ] && [ "$wdev" != "ccmni0" ] && [ -r "/sys/class/net/$wdev/mtu" ]; then
+		cur_mtu="$(cat "/sys/class/net/$wdev/mtu" 2>/dev/null || echo 0)"
+		case "$cur_mtu" in ''|*[!0-9]*) cur_mtu=0 ;; esac
+		[ "$cur_mtu" -ge 1500 ] && ip link set dev "$wdev" mtu 1420 2>/dev/null || true
+	fi
 }
 
 last_rx=0
