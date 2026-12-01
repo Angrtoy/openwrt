@@ -111,13 +111,21 @@ openwrt/
 ├── ota/manifest.json                         # オンライン A/B OTA マニフェスト（3 言語対応・SHA-256 付）
 ├── images/                                   # 検証済み分割デュアルスロットイメージ・V86.P56 モデム
 ├── custom_files/                             # Aurora 初期設定・OTA エンジン/RPC/LuCI・3 言語 LMO
-├── tools/                                    # 修正済み DA_BR.bin・MT6990 Scatter XML
+├── tools/
+│   ├── brom/ & spft/                         # 修正済み DA_BR.bin・MT6990 Scatter XML
+│   └── signing/                              # 純 Python 署名/検証ツール一式 + MTK SDK テスト鍵 (boot / md1img / md1dsp)
 ├── nvdata_patch/ & overlay/                  # RF・起動互換パッチ
 ├── scripts/                                  # LMO ビルド・リリース生成・書き込みスクリプト
 ├── flash.py / flash_qwrt.py                  # クロスプラットフォーム SSH 書き込みツール
 ├── unpack_sp_flash.py                        # SP Flash Tool パッケージ展開ツール
 └── checksums.sha256                          # 全ファイル SHA-256 チェックサム一覧
 ```
+
+---
+
+## オープンソース署名ツール＆テスト鍵
+
+[`tools/signing/`](tools/signing/README.md) に、プロプライエタリ SDK バイナリ不要の **純 Python 3 + OpenSSL** オフライン署名・検証ツール（`sign_boot.py`・`verify_boot.py`・`sign_modem.py`・`verify_modem.py`）と MediaTek MT2737/MT6990 OpenSDK デフォルト RSA-2048 テスト鍵（`keys/RSA2048/`）一式を同梱しています。`boot_a/b.img`・`md1img`・`md1dsp` の再署名と検証がローカル環境だけで完結します。
 
 ---
 

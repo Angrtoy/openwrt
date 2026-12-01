@@ -111,13 +111,21 @@ openwrt/
 ├── ota/manifest.json                         # 在线 A/B OTA 清单（三语日志 + 精确 SHA-256）
 ├── images/                                   # 校验分片后的双槽签名镜像与原生 V86.P56 基带
 ├── custom_files/                             # Aurora 默认配置、OTA 后端/RPC/LuCI、三语 LMO 与脚本
-├── tools/                                    # 最新 DA_BR_patched.bin 与修复版 MT6990 Scatter XML
+├── tools/
+│   ├── brom/ & spft/                         # 最新 DA_BR_patched.bin 与修复版 MT6990 Scatter XML
+│   └── signing/                              # 开源纯 Python 签名/校验工具链 + MTK SDK 默认测试密钥 (boot / md1img / md1dsp)
 ├── nvdata_patch/ & overlay/                  # 射频/开机兼容补丁组件
 ├── scripts/                                  # i18n 编译、打包发布、SPFT 与 SSH 刷机脚本
 ├── flash.py / flash_qwrt.py                  # 跨平台 SSH 刷机工具
 ├── unpack_sp_flash.py                        # SP Flash Tool 线刷包本地组装脚本
 └── checksums.sha256                          # 仓库全文件 SHA-256 校验表
 ```
+
+---
+
+## 开源签名工具链与密钥
+
+本仓库 [`tools/signing/`](tools/signing/README.md) 完整开源了 SoftBank Air 6（MT6990 / T830）**纯 Python 3 + OpenSSL** 离线签名与校验工具（`sign_boot.py`、`verify_boot.py`、`sign_modem.py`、`verify_modem.py`）以及 MTK 参考 SDK 默认 RSA-2048 测试密钥组（`keys/RSA2048/`），无需任何联发科闭源 SDK 字节码即可独立签名 `boot_a/b.img`、`md1img` 与 `md1dsp`。
 
 ---
 

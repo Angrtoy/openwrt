@@ -111,13 +111,21 @@ openwrt/
 ├── ota/manifest.json                         # Live A/B OTA feed (trilingual notes + SHA-256)
 ├── images/                                   # Verified chunked dual-slot images & native V86.P56 modem
 ├── custom_files/                             # Aurora defaults, OTA worker/RPC/LuCI, trilingual LMO catalogs
-├── tools/                                    # Patched DA_BR.bin & verified MT6990 Scatter XML
+├── tools/
+│   ├── brom/ & spft/                         # Patched DA_BR.bin & verified MT6990 Scatter XML
+│   └── signing/                              # Pure-Python boot/modem sign & verify toolkit + MTK SDK default test keys
 ├── nvdata_patch/ & overlay/                  # RF & boot compatibility overlays
 ├── scripts/                                  # i18n LMO compiler, release packager & flashing helpers
 ├── flash.py / flash_qwrt.py                  # Cross-platform SSH flasher
 ├── unpack_sp_flash.py                        # Local SP Flash Tool package assembler
 └── checksums.sha256                          # SHA-256 verification table for repository assets
 ```
+
+---
+
+## Open-Source Signing Toolkit & Keys
+
+See [`tools/signing/`](tools/signing/README.md) for the standalone **pure Python 3 + OpenSSL** offline signing and verification toolkit (`sign_boot.py`, `verify_boot.py`, `sign_modem.py`, `verify_modem.py`) along with the MediaTek MT2737/MT6990 OpenSDK default RSA-2048 test keys (`keys/RSA2048/`) used to sign `boot_a/b.img`, `md1img`, and `md1dsp` with zero proprietary SDK binaries.
 
 ---
 
