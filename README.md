@@ -53,38 +53,27 @@
 
 ---
 
-## 下载与刷机方式
+## 下载与刷机方式（唯一推荐：SP Flash Tool V6.2124 线刷）
 
-### 方式一：原厂锁 BL / 首次刷机（推荐 · SP Flash Tool V6.2124 一键线刷）
+> **强烈建议所有首次刷机用户仅使用下方的 SP Flash Tool V6.2124 线刷方式**（原厂锁 BL 机或已有其它系统的机器均适用）。  
+> 已内置最新 `DA_BR.bin`（`0c6a814e...`）与 4K 对齐分区镜像，自动隐藏 `Format All`，**100% 保护本机 IMEI、MAC 与 5G 射频校准（`nvdata` / `nvcfg`）**。  
+> **切勿**将 Release 里的 `.tar.gz` 在线升级包拿到 LuCI 原生「系统 → 备份/升级」中强刷。
 
-> 本方式支持**未解锁原厂 SoftBank Air 6** 直接线刷，已内置最新 `DA_BR.bin`（`0c6a814e...`）与 4K 对齐分区镜像，自动隐藏 `Format All`，**100% 保护本机 IMEI、MAC 与 5G 射频校准（`nvdata` / `nvcfg`）**。
+### 第一步：SP Flash Tool V6.2124 一键线刷（首次刷机唯一推荐）
 
 1. 前往 [**GitHub Releases 最新版本**](https://github.com/Angrtoy/openwrt/releases/latest) 下载一体化线刷压缩包：
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.01.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
-   - *或者直接克隆本仓库后，在 Windows 下双击 `一键生成SP线刷包_Windows双击运行.bat`（或在终端运行 `python3 unpack_sp_flash.py`），脚本将自动校验并解包生成纯英文路径的线刷目录。*
+   - *也可克隆本仓库后在 Windows 下双击 `一键生成SP线刷包_Windows双击运行.bat`（或运行 `python3 unpack_sp_flash.py`）自动解包生成纯英文路径的线刷目录。*
 2. 将压缩包解压到**纯英文、无空格路径**（例如 `C:\Air6_OpenWrt_SP_Flash`）。
 3. 首次刷机先双击 `1_Install_MTK_Driver.bat` 安装联发科 USB 驱动（**Windows 11 需先关闭“核心隔离 → 内存完整性”并重启电脑**）。
-4. 双击 `2_Start_SPFlashToolV6.bat` 启动工具（已自动预填 `download_agent/flash.xml`，模式为 **`Download Only`**；若极少数机器提示 GPT 分区变化，可切换为 **`Firmware Upgrade`**，**严禁选择 Format All**），点击绿色 **`Download`**。
+4. 双击 `2_Start_SPFlashToolV6.bat` 启动工具（已自动预填 `download_agent/flash.xml`，模式保持 **`Download Only`**；若极少数机器提示 GPT 分区变化，改选 **`Firmware Upgrade`**；**严禁点击顶栏 `Format` 页签或选择 `Format All`**），点击左上角绿色 **`Download`**。
 5. **进入 BROM 刷机模式三步手法**：
    1. 同时拔掉 Air 6 的 **12V 电源线** 和 **背面 USB-A 线**，静置 5 秒放空残电；
    2. 用 USB-A 双公头线连接电脑主板 USB 口与 Air 6 背面白色 USB-A 口；
    3. 用取卡针顶住机身底部 `RESET` 小孔不松手 → 插上 12V 电源 → 默数 3 秒松开。
-6. 进度条走完弹出绿色 **`Download Ok`** 后，先拔 USB 线再重插 12V 电源，等待约 50 秒访问 `http://192.168.1.1`。
+6. 进度条走完弹出绿色 **`Download Ok`** 后，**务必先拔掉背面 USB-A 线**（防止电脑 USB 5V 倒灌导致卡预引导无法开机），再重插 12V 电源；首次开机初始化约需 **50–80 秒**，电脑设为自动获取 IP 后访问 `http://192.168.1.1`（用户名 `root`，密码留空）。
 
-### 方式二：已有 OpenWrt / SSH 权限的设备（电脑端安全刷机）
-
-```bash
-git clone https://github.com/Angrtoy/openwrt.git
-cd openwrt
-
-# 推荐：零风险 10 分钟试跑刷入空闲槽位（异常自动回滚原系统）
-python3 flash.py --trial
-
-# 或者：直接刷入双槽
-python3 flash.py
-```
-
-### 方式三：在线 A/B OTA 一键升级（已刷入本固件后）
+### 后续版本升级：在线 A/B OTA 一键升级（仅限已刷入本固件后）
 
 1. 登录后台 `http://192.168.1.1` → **`系统 → Air6 固件`**（`System → Air6 Firmware`）。
 2. 点击 **检查更新（Check for Updates）**，自动读取 `ota/manifest.json` 并按当前语言展示中文 / 英文 / 日文更新日志。

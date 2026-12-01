@@ -53,38 +53,27 @@ This repository provides a turnkey **OpenWrt (Linux 6.18.65)** firmware distribu
 
 ---
 
-## Installation & Upgrade Methods
+## Installation & Upgrade (Recommended: SP Flash Tool V6.2124 Only)
 
-### Method 1: Stock / Locked Bootloader Air 6 (Recommended — SP Flash Tool V6.2124)
+> **For all initial installations (whether stock locked Air 6 or switching from another firmware), please use ONLY the SP Flash Tool V6.2124 method below.**  
+> It bundles the latest `DA_BR.bin` (`0c6a814e...`) and 4K-aligned scatter images with `Format All` hidden so **factory IMEI, MAC addresses, and RF calibration (`nvdata` / `nvcfg`) remain 100% protected**.  
+> **Do NOT** flash the Release `.tar.gz` OTA archives through standard LuCI `System → Backup / Flash Firmware`.
 
-> Works directly on stock locked SoftBank Air 6 hardware. Bundles the latest `DA_BR.bin` (`0c6a814e...`) and 4K-aligned scatter images with `Format All` hidden so **factory IMEI, MAC addresses, and RF calibration (`nvdata` / `nvcfg`) remain 100% protected**.
+### Initial Installation: SP Flash Tool V6.2124 (Only Recommended Method)
 
 1. Download the all-in-one SP Flash bundle from [**GitHub Releases (Latest)**](https://github.com/Angrtoy/openwrt/releases/latest):
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.01.zip`
    - *Or clone this repository and run `python3 unpack_sp_flash.py` (or double-click `一键生成SP线刷包_Windows双击运行.bat` on Windows) to verify and assemble the SP Flash folder locally.*
 2. Extract to a **pure ASCII path without spaces** (e.g., `C:\Air6_OpenWrt_SP_Flash`).
 3. First-time Windows users: run `1_Install_MTK_Driver.bat` (**on Windows 11, disable Windows Security → Core Isolation → Memory Integrity and reboot first**).
-4. Run `2_Start_SPFlashToolV6.bat`. It automatically pre-fills `download_agent/flash.xml` in **`Download Only`** mode (use **`Firmware Upgrade`** only if SPFT prompts a GPT layout change; **never select Format All**), then click **`Download`**.
+4. Run `2_Start_SPFlashToolV6.bat`. It automatically pre-fills `download_agent/flash.xml` in **`Download Only`** mode (switch to **`Firmware Upgrade`** only if SPFT prompts a GPT layout change; **never open the `Format` tab or select `Format All`**), then click **`Download`**.
 5. **Enter MediaTek BROM mode reliably**:
    1. Unplug **both** the 12V power cable and the rear USB-A cable, then wait 5 seconds to discharge residual power.
    2. Connect a USB-A male-to-male cable between your PC motherboard USB port and the Air 6 rear white USB-A port.
    3. Hold down the bottom `RESET` pinhole button → plug in 12V power → count 3 seconds and release.
-6. After **`Download Ok`** appears, unplug the USB-A cable, power-cycle the 12V adapter, wait ~50 seconds, and open `http://192.168.1.1`.
+6. After **`Download Ok`** appears, **unplug the rear USB-A cable FIRST** (preventing USB 5V back-feed from stalling boot), then power-cycle the 12V adapter. Wait **50–80 seconds** for first-boot initialization, set your PC to DHCP, and open `http://192.168.1.1` (`root`, empty password).
 
-### Method 2: Existing OpenWrt / SSH Device (Cross-Platform Script)
-
-```bash
-git clone https://github.com/Angrtoy/openwrt.git
-cd openwrt
-
-# Recommended: flash standby slot with 10-minute auto-rollback trial guard
-python3 flash.py --trial
-
-# Or flash both slots directly
-python3 flash.py
-```
-
-### Method 3: Online A/B OTA Upgrade (From Within OpenWrt)
+### Future Upgrades: Online A/B OTA (Once Running This Firmware)
 
 1. Open `http://192.168.1.1` → **`System → Air6 Firmware`**.
 2. Click **`Check for Updates`** to fetch `ota/manifest.json` and view localized release notes.

@@ -53,38 +53,27 @@
 
 ---
 
-## ダウンロードおよび書き込み方法
+## ダウンロードおよび書き込み方法（推奨：SP Flash Tool V6.2124 専用）
 
-### 方法 1：純正未改造（BL ロック状態）の Air 6 への初回書き込み（推奨 · SP Flash Tool V6.2124）
+> **初回導入時は、純正未改造機・他ファームウェア導入済み機のいずれの場合も、以下の SP Flash Tool V6.2124 による書き込み方法のみをご利用ください。**  
+> 最新 `DA_BR.bin`（`0c6a814e...`）と 4K アライメント済みイメージを同梱し、`Format All` を無効化しているため、**端末固有の IMEI・MAC アドレス・RF 校正データ（`nvdata` / `nvcfg`）を 100% 保護**します。  
+> Release 内の `.tar.gz` ファイルを通常の LuCI「システム → バックアップ / フラッシュ」から書き込まないでください。
 
-> 未改造の SoftBank Air 6 へ直接書き込み可能です。最新 `DA_BR.bin`（`0c6a814e...`）と 4K アライメント済みイメージを同梱し、`Format All` を無効化しているため、**端末固有の IMEI・MAC アドレス・RF 校正データ（`nvdata` / `nvcfg`）を 100% 保護**します。
+### 初回書き込み：SP Flash Tool V6.2124 一括書き込み（唯一の推奨手順）
 
 1. [**GitHub Releases 最新版**](https://github.com/Angrtoy/openwrt/releases/latest) からオールインワンパッケージをダウンロードします：
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.01.zip`
    - *または本リポジトリをクローンし、`python3 unpack_sp_flash.py`（Windows では `一键生成SP线刷包_Windows双击运行.bat`）を実行してローカルで生成することも可能です。*
 2. **日本語や空白を含まない半角英数パス**（例：`C:\Air6_OpenWrt_SP_Flash`）へ展開します。
 3. Windows で初めて書き込む場合は `1_Install_MTK_Driver.bat` を実行して MediaTek USB ドライバをインストールしてください（**Windows 11 では「Windows セキュリティ → デバイス セキュリティ → コア分離 → メモリ整合性」をオフにして再起動する必要があります**）。
-4. `2_Start_SPFlashToolV6.bat` を起動します（`download_agent/flash.xml` が自動設定され、モードは **`Download Only`** です。ごく稀に GPT 変更ダイアログが出る場合のみ **`Firmware Upgrade`** へ変更してください。**Format All は絶対に選択しないでください**）。左上の緑色 **`Download`** ボタンを押します。
+4. `2_Start_SPFlashToolV6.bat` を起動します（`download_agent/flash.xml` が自動設定され、モードは **`Download Only`** です。ごく稀に GPT 変更ダイアログが出る場合のみ **`Firmware Upgrade`** へ変更してください。**上部の `Format` タブや `Format All` は絶対に実行しないでください**）。左上の緑色 **`Download`** ボタンを押します。
 5. **BROM 書き込みモードへの確実な入り方（3 ステップ）**：
    1. Air 6 の **12V 電源ケーブル** と **背面 USB-A ケーブル** を両方抜き、5 秒間待って残留電力を放電します；
    2. USB-A オス-オス ケーブルで PC マザーボードの USB ポートと Air 6 背面白色 USB-A ポートを接続します；
    3. 底面の `RESET` 穴をピンで押したまま → 12V 電源を接続 → 3 秒数えて離します。
-6. 緑色の **`Download Ok`** が表示されたら USB-A ケーブルを抜き、12V 電源を挿し直して約 50 秒待機後、`http://192.168.1.1` へアクセスしてください。
+6. 緑色の **`Download Ok`** が表示されたら、**必ず先に背面 USB-A ケーブルを抜いてから**（PC からの 5V 逆流による起動停止を防止）12V 電源を挿し直してください。初回起動の初期化には約 **50〜80 秒** かかります。PC の IP を自動取得（DHCP）にし、`http://192.168.1.1`（`root` / パスワード空欄）へアクセスしてください。
 
-### 方法 2：既に OpenWrt / SSH 接続可能な端末（クロスプラットフォーム更新）
-
-```bash
-git clone https://github.com/Angrtoy/openwrt.git
-cd openwrt
-
-# 推奨：待機スロットへ書き込み、10 分間自動ロールバック付きで安全に試行起動
-python3 flash.py --trial
-
-# または両スロットへ直接書き込み
-python3 flash.py
-```
-
-### 方法 3：オンライン A/B OTA 更新（本ファームウェア導入後）
+### 今後のアップデート：オンライン A/B OTA 更新（本ファームウェア導入後）
 
 1. 管理画面 `http://192.168.1.1` → **`システム → Air6 ファームウェア`** を開きます。
 2. **更新を確認** をクリックすると `ota/manifest.json` を取得し、日本語の更新履歴を表示します。
