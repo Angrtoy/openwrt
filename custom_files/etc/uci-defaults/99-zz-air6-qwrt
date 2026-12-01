@@ -1,0 +1,146 @@
+#!/bin/sh
+# SoftBank Air6 OpenWrt (QWRT R26.11 / Linux 6.18.65) Initializer
+# Preserves MT7531 DSA bridge (lan1 + lan2), Aurora default theme, auto trilingual UI (zh/en/ja), and empty root password!
+
+uci -q batch <<'EOF'
+set system.@system[0].hostname='Air6-OpenWrt'
+set system.@system[0].zonename='Asia/Shanghai'
+set system.@system[0].timezone='CST-8'
+set luci.main.lang='auto'
+set luci.languages.en='English'
+set luci.languages.ja='日本語 (Japanese)'
+set luci.languages.zh_cn='简体中文 (Simplified Chinese)'
+set luci.main.mediaurlbase='/luci-static/aurora'
+set luci.themes.Aurora='/luci-static/aurora'
+set luci.themes.Argon='/luci-static/argon'
+set uhttpd.main.rfc1918_filter='1'
+set uhttpd.main.redirect_https='0'
+set uhttpd.main.max_requests='32'
+set uhttpd.main.script_timeout='3600'
+set network.lan.ipaddr='192.168.1.1'
+set network.lan.netmask='255.255.255.0'
+set network.lan.ipv6='0'
+set network.wan.iptype='3'
+set network.wan.iaiptype='3'
+set network.wan.roamingtype='3'
+set network.wan.iaroamingtype='3'
+set network.wan.delegate='0'
+set network.wan.auto='0'
+set network.wan.mode='1'
+set network.wan.ql_monitor='0'
+set air6_led.config.poll_interval='15'
+set dhcp.@dnsmasq[0].cachesize='4096'
+set dhcp.@dnsmasq[0].min_cache_ttl='60'
+set dhcp.@dnsmasq[0].rebind_protection='0'
+set dhcp.@dnsmasq[0].nonegcache='1'
+set dhcp.@dnsmasq[0].strictorder='0'
+set dhcp.@dnsmasq[0].allservers='1'
+set dhcp.@dnsmasq[0].localuse='1'
+set dhcp.@dnsmasq[0].filter_aaaa='1'
+set dhcp.@dnsmasq[0].noping='1'
+set dhcp.@dnsmasq[0].authoritative='1'
+del dhcp.@dnsmasq[0].notinterface
+add_list dhcp.@dnsmasq[0].notinterface='ccmni0'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni1'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni2'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni3'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni4'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni5'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni6'
+add_list dhcp.@dnsmasq[0].notinterface='ccmni7'
+set dhcp.lan.start='100'
+set dhcp.lan.limit='150'
+set dhcp.lan.leasetime='12h'
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set firewall.@defaults[0].flow_offloading='0'
+set firewall.@defaults[0].flow_offloading_hw='0'
+set firewall.@defaults[0].fullcone='0'
+set firewall.@defaults[0].fullcone6='0'
+set firewall.@defaults[0].syn_flood='1'
+set firewall.@defaults[0].drop_invalid='0'
+set firewall.@zone[1].masq='1'
+set firewall.@zone[1].masq_allow_invalid='1'
+EOF
+uci -q commit system
+uci -q commit luci
+uci -q commit uhttpd
+uci -q commit network
+uci -q commit dhcp
+uci -q commit firewall
+uci -q commit air6_led 2>/dev/null || true
+
+# Plug-and-Play USB 3.0 Samba4 NAS Share (/mnt/usb -> \\192.168.1.1\USB_NAS; strictly isolated from /mnt/vendor/nvdata!)
+mkdir -p /mnt/usb && chmod 755 /mnt/usb
+if [ -f /etc/config/samba4 ]; then
+	if ! uci -q show samba4 | grep -q "name='USB_NAS'"; then
+		sec=$(uci add samba4 sambashare)
+	else
+		sec="@sambashare[0]"
+	fi
+	uci -q batch <<EOF
+set samba4.@samba[0].workgroup='WORKGROUP'
+set samba4.@samba[0].description='QWRT Air6 Kernel 6.18.65 NAS'
+set samba4.@samba[0].enable_extra_tuning='1'
+set samba4.@samba[0].interface='lan'
+set samba4.$sec.name='USB_NAS'
+set samba4.$sec.path='/mnt/usb'
+set samba4.$sec.read_only='no'
+set samba4.$sec.guest_ok='yes'
+set samba4.$sec.create_mask='0666'
+set samba4.$sec.dir_mask='0777'
+EOF
+	uci -q commit samba4
+fi
+if [ -f /etc/config/ttyd ]; then
+	uci -q set ttyd.@ttyd[0].interface='@lan'
+	uci -q set ttyd.@ttyd[0].check_origin='1'
+	uci -q commit ttyd
+fi
+
+# Keep proxy daemons disabled on clean boot until user configures subscription/node, with Mihomo Meta & pure-IPv4 pre-tuned
+if [ -f /etc/config/openclash ]; then
+	uci -q batch <<'EOC'
+set openclash.config.enable='0'
+set openclash.config.core_type='Meta'
+set openclash.config.en_mode='fake-ip'
+set openclash.config.operation_mode='fake-ip'
+set openclash.config.ipv6_enable='0'
+set openclash.config.ipv6_dns='0'
+set openclash.config.append_wan_dns='0'
+set openclash.config.append_default_dns='0'
+set openclash.config.disable_udp_quic='0'
+set openclash.config.enable_meta_sniffer_custom='1'
+set openclash.config.enable_meta_sniffer_pure_ip='0'
+set openclash.config.enable_custom_dns='1'
+set openclash.config.enable_respect_rules='1'
+set openclash.config.custom_fakeip_filter='1'
+set openclash.config.custom_localnetwork_ipv4_enable='1'
+set openclash.config.enable_custom_clash_rules='1'
+set openclash.config.enable_unified_delay='1'
+set openclash.config.log_level='warning'
+set openclash.config.enable_tcp_concurrent='1'
+set openclash.config.enable_redirect_dns='1'
+set openclash.config.disable_masq_cache='1'
+EOC
+	uci -q commit openclash
+fi
+[ -f /etc/config/nikki ] && { uci -q set nikki.config.enabled='0'; uci -q commit nikki; }
+[ -f /etc/config/passwall ] && { uci -q set passwall.@global[0].enabled='0'; uci -q set passwall.@global[0].socks_enabled='0'; uci -q commit passwall; }
+[ -f /etc/config/lucky ] && { uci -q set lucky.@lucky[0].enabled='0'; uci -q commit lucky; }
+for _dsvc in mdlogger nft-qos ubihealthd packet_steering; do
+	[ -x "/etc/init.d/$_dsvc" ] && /etc/init.d/"$_dsvc" disable 2>/dev/null || true
+done
+[ -x /etc/init.d/air6-netwatch ] && /etc/init.d/air6-netwatch enable 2>/dev/null || true
+
+# Default passwordless root login (SSH :22 & LuCI http://192.168.1.1)
+sed -i 's/^root:[^:]*:/root::/' /etc/shadow 2>/dev/null || true
+uci -q set dropbear.@dropbear[0].enable='1'
+uci -q set dropbear.@dropbear[0].PasswordAuth='on'
+uci -q set dropbear.@dropbear[0].RootPasswordAuth='on'
+uci -q set dropbear.@dropbear[0].Port='22'
+uci -q delete dropbear.@dropbear[0].Interface 2>/dev/null || true
+uci -q commit dropbear
+
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache* 2>/dev/null || true
+exit 0

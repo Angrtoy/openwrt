@@ -1,0 +1,2 @@
+meta nfproto ipv4 udp sport { 67, 68 } udp dport { 67, 68 } accept comment "Air6 DHCPv4 TProxy immunity"
+ip daddr 255.255.255.255 accept comment "Air6 IPv4 limited broadcast immunity"

@@ -1,0 +1,15 @@
+{
+  "admin/system/advanced_logger": {
+    "title": "Log Control",
+    "order": 100,
+    "action": {
+      "type": "view",
+      "path": "air6/logcontrol"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-air6-logcontrol"
+      ]
+    }
+  }
+}

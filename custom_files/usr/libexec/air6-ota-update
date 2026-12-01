@@ -1,0 +1,524 @@
+#!/bin/sh
+# ==============================================================================
+# SoftBank Air6 OpenWrt (MT6990) — Zero-Brick A/B Online OTA Updater
+# Repository: https://github.com/Angrtoy/openwrt
+#
+# Safety guarantees:
+#  1. NEVER writes to the currently active rootfs or boot partition.
+#  2. Verifies SHA-256 of downloaded archive, extracted boot/rootfs, and eMMC readback.
+#  3. Auto-syncs Iteration 9+ signed md1img_b when targeting Slot B (only if md1dsp_b matches).
+#  4. Arms LK single-boot TRY=1 + air6-trial-guard (90s health check + 10m rollback timer).
+# ==============================================================================
+set -u
+
+VER_FILE="/etc/air6-ota-version.json"
+DEFAULT_MANIFEST="https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json"
+WORK_DIR="/tmp/air6_ota"
+LOCK_DIR="/tmp/air6_ota.lock"
+JOB_FILE="/tmp/air6-ota-job.json"
+LOG_FILE="/tmp/air6-ota.log"
+CACHED_MANIFEST="/tmp/air6-ota-manifest.json"
+
+detect_active_slot() {
+	local _tok
+	for _tok in $(cat /proc/cmdline 2>/dev/null); do
+		case "$_tok" in
+			root=/dev/mmcblk0p26) echo "a"; return 0 ;;
+			root=/dev/mmcblk0p39) echo "b"; return 0 ;;
+		esac
+	done
+	for _tok in $(cat /proc/cmdline 2>/dev/null); do
+		case "$_tok" in
+			bootslot=a) echo "a"; return 0 ;;
+			bootslot=b) echo "b"; return 0 ;;
+		esac
+	done
+	echo "b"
+}
+
+ota_log() {
+	local ts
+	ts="$(date '+%H:%M:%S' 2>/dev/null || echo '00:00:00')"
+	printf '[%s] %s\n' "$ts" "$*" >>"$LOG_FILE"
+	logger -t air6-ota "$*" 2>/dev/null || true
+}
+
+set_job_state() {
+	# Args: state progress message [error]
+	ucode - "$1" "$2" "$3" "${4:-}" "$JOB_FILE" <<'UCEOF'
+import { writefile } from 'fs';
+let st = {
+	state: ARGV[0],
+	progress: int(ARGV[1]),
+	message: ARGV[2],
+	error: ARGV[3] || '',
+	updatedAt: time()
+};
+writefile(ARGV[4], sprintf('%J\n', st));
+UCEOF
+}
+
+fetch_with_mirrors() {
+	# Args: raw_url out_file max_time [extra_mirrors_space_sep]
+	local url="$1" out="$2" max_t="$3"
+	local m pref full
+	for pref in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
+		if [ -z "$pref" ]; then
+			full="$url"
+		else
+			# Avoid double-prefixing if user already gave a custom mirror URL
+			case "$url" in
+				https://github.com/*|https://raw.githubusercontent.com/*)
+					full="${pref}${url}" ;;
+				*)
+					continue ;;
+			esac
+		fi
+		rm -f "$out"
+		if curl -fsSL --connect-timeout 8 --max-time "$max_t" --retry 1 -o "$out" "$full" 2>/dev/null; then
+			if [ -s "$out" ]; then
+				printf '%s' "${pref:-direct}"
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
+fast_read_bytes() {
+	local dev="$1" total="$2" mb rem
+	mb=$((total / 1048576))
+	rem=$((total % 1048576))
+	[ "$mb" -gt 0 ] && dd if="$dev" bs=1048576 count="$mb" 2>/dev/null
+	[ "$rem" -gt 0 ] && dd if="$dev" bs=1048576 skip="$mb" count=1 2>/dev/null | head -c "$rem"
+}
+
+cmd_status() {
+	local active_slot target_slot
+	active_slot="$(detect_active_slot)"
+	[ "$active_slot" = "a" ] && target_slot="b" || target_slot="a"
+
+	ucode - "$VER_FILE" "$active_slot" "$target_slot" "$JOB_FILE" "$LOG_FILE" "$CACHED_MANIFEST" <<'UCEOF'
+import { readfile, stat } from 'fs';
+let ver = {};
+try { ver = json(readfile(ARGV[0]) ?? '{}'); } catch (e) {}
+let job = { state: 'idle', progress: 0, message: '', error: '' };
+try {
+	let jr = readfile(ARGV[3]);
+	if (jr) job = json(jr);
+} catch (e) {}
+let cached = null;
+try {
+	let cm = readfile(ARGV[5]);
+	if (cm) cached = json(cm);
+} catch (e) {}
+let log_txt = '';
+try {
+	let raw = readfile(ARGV[4]) ?? '';
+	let lines = split(trim(raw), '\n');
+	if (length(lines) > 60) lines = slice(lines, length(lines) - 60);
+	log_txt = join('\n', lines);
+} catch (e) {}
+let trial_active = (stat('/etc/air6-trial.conf') != null && stat('/etc/.air6_trial_confirmed') == null);
+let running = (stat('/tmp/air6_ota.lock') != null);
+let out = {
+	ok: true,
+	board: trim(readfile('/tmp/sysinfo/board_name') ?? 'softbank,air6'),
+	kernel: trim(readfile('/proc/sys/kernel/osrelease') ?? '6.18.65'),
+	release: trim(readfile('/etc/openwrt_release') ?? ''),
+	version: ver.version ?? '26.12.01',
+	buildCode: ver.buildCode ?? 2026120101,
+	releasedAt: ver.releasedAt ?? '',
+	repo: ver.repo ?? 'Angrtoy/openwrt',
+	manifestUrl: ver.manifestUrl ?? 'https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json',
+	activeSlot: ARGV[1],
+	targetSlot: ARGV[2],
+	modemStatus: trim(readfile('/tmp/air6_n41_status') ?? ''),
+	trialActive: trial_active,
+	upgradeEnabled: true,
+	running: running,
+	job: job,
+	log: log_txt,
+	cachedManifest: cached
+};
+print(sprintf('%J\n', out));
+UCEOF
+}
+
+cmd_check() {
+	local custom_url="${1:-}" manifest_url tmp_mf mirror_used
+	manifest_url="$custom_url"
+	if [ -z "$manifest_url" ]; then
+		manifest_url="$(ucode -e 'import { readfile } from "fs"; let d={}; try{d=json(readfile(ARGV[0])??"{}");}catch(e){} print(d.manifestUrl||ARGV[1]);' "$VER_FILE" "$DEFAULT_MANIFEST")"
+	fi
+	tmp_mf="/tmp/air6-ota-mf-$$.json"
+	mirror_used="$(fetch_with_mirrors "$manifest_url" "$tmp_mf" 25 || true)"
+	if [ -z "$mirror_used" ] || [ ! -s "$tmp_mf" ]; then
+		rm -f "$tmp_mf"
+		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Unable to fetch OTA manifest from GitHub or mirrors" }));'
+		return 0
+	fi
+	if ! ucode - "$tmp_mf" "$VER_FILE" "$CACHED_MANIFEST" "$mirror_used" "$(detect_active_slot)" <<'UCEOF'
+import { readfile, writefile } from 'fs';
+let mf;
+try { mf = json(readfile(ARGV[0])); } catch (e) {
+	print(sprintf('%J\n', { ok: false, error: 'Malformed OTA manifest JSON' }));
+	exit(1);
+}
+if (!mf || !mf.version || !mf.buildCode || !mf.assets || !mf.assets.slot_a || !mf.assets.slot_b) {
+	print(sprintf('%J\n', { ok: false, error: 'Incomplete OTA manifest schema' }));
+	exit(1);
+}
+writefile(ARGV[2], sprintf('%J\n', mf));
+let loc = {};
+try { loc = json(readfile(ARGV[1]) ?? '{}'); } catch (e) {}
+let local_bc = int(loc.buildCode ?? 0);
+let remote_bc = int(mf.buildCode ?? 0);
+let active = ARGV[4];
+let target = (active == 'a') ? 'b' : 'a';
+let asset = (target == 'a') ? mf.assets.slot_a : mf.assets.slot_b;
+print(sprintf('%J\n', {
+	ok: true,
+	mirrorUsed: ARGV[3],
+	localVersion: loc.version ?? '26.12.01',
+	localBuildCode: local_bc,
+	activeSlot: active,
+	targetSlot: target,
+	updateAvailable: (remote_bc > local_bc),
+	remote: {
+		version: mf.version,
+		buildCode: remote_bc,
+		releasedAt: mf.releasedAt ?? '',
+		kernel: mf.kernel ?? '',
+		releaseTag: mf.releaseTag ?? '',
+		title: mf.title ?? {},
+		changelog: mf.changelog ?? {},
+		targetAsset: asset,
+		hasModemB: (mf.assets.modem_b != null)
+	}
+}));
+UCEOF
+	then
+		rm -f "$tmp_mf"
+		return 0
+	fi
+	rm -f "$tmp_mf"
+}
+
+run_upgrade_worker() {
+	local keep_cfg="$1" force_up="$2" custom_url="$3"
+	local active_slot target_slot target_boot_dev target_root_dev
+	local manifest_url mirror_used dl_url dl_sha dl_size boot_sha rootfs_sha rootfs_size
+	local modem_url modem_sha modem_raw_sz modem_raw_sha dsp_raw_sz dsp_raw_sha
+	local tgz_path extract_dir boot_img rootfs_img got_sha
+
+	trap 'rm -rf "$WORK_DIR" "$LOCK_DIR"' EXIT
+	rm -rf "$WORK_DIR" "$LOG_FILE"
+	mkdir -p "$WORK_DIR"
+
+	ota_log "=== Air6 A/B Online OTA Upgrade Started (keep_config=$keep_cfg force=$force_up) ==="
+	set_job_state "fetching_manifest" 5 "Fetching OTA manifest..."
+
+	# 1. Verify GPT layout safety
+	if ! grep -qx "PARTNAME=misc" /sys/class/block/mmcblk0p1/uevent 2>/dev/null || \
+	   ! grep -qx "PARTNAME=boot_a" /sys/class/block/mmcblk0p25/uevent 2>/dev/null || \
+	   ! grep -qx "PARTNAME=rootfs_a" /sys/class/block/mmcblk0p26/uevent 2>/dev/null || \
+	   ! grep -qx "PARTNAME=boot_b" /sys/class/block/mmcblk0p38/uevent 2>/dev/null || \
+	   ! grep -qx "PARTNAME=rootfs_b" /sys/class/block/mmcblk0p39/uevent 2>/dev/null || \
+	   ! grep -qx "PARTNAME=qraw" /sys/class/block/mmcblk0p42/uevent 2>/dev/null; then
+		ota_log "FATAL: eMMC GPT partition check failed"
+		set_job_state "failed" 0 "Partition table mismatch" "Not a standard SoftBank Air6 eMMC layout"
+		exit 1
+	fi
+
+	active_slot="$(detect_active_slot)"
+	if [ "$active_slot" = "a" ]; then
+		target_slot="b"
+		target_boot_dev="/dev/mmcblk0p38"
+		target_root_dev="/dev/mmcblk0p39"
+	else
+		target_slot="a"
+		target_boot_dev="/dev/mmcblk0p25"
+		target_root_dev="/dev/mmcblk0p26"
+	fi
+	ota_log "Active slot: Slot $active_slot -> Standby target: Slot $target_slot ($target_boot_dev + $target_root_dev)"
+
+	if grep -q "^${target_root_dev} " /proc/mounts; then
+		ota_log "FATAL: Target rootfs $target_root_dev is mounted!"
+		set_job_state "failed" 0 "Target partition mounted" "Refusing to overwrite mounted partition"
+		exit 1
+	fi
+
+	# Check /tmp free RAM (need >= 250 MiB)
+	local avail_kb
+	avail_kb="$(df -k /tmp | awk 'NR==2 {print $4}')"
+	if [ "${avail_kb:-0}" -lt 256000 ] 2>/dev/null; then
+		ota_log "FATAL: Insufficient /tmp RAM (${avail_kb} KB < 256000 KB)"
+		set_job_state "failed" 0 "Insufficient /tmp RAM" "Need at least 250 MiB free RAM in /tmp"
+		exit 1
+	fi
+
+	# 2. Fetch and parse manifest
+	manifest_url="$custom_url"
+	if [ -z "$manifest_url" ]; then
+		manifest_url="$(ucode -e 'import { readfile } from "fs"; let d={}; try{d=json(readfile(ARGV[0])??"{}");}catch(e){} print(d.manifestUrl||ARGV[1]);' "$VER_FILE" "$DEFAULT_MANIFEST")"
+	fi
+	mirror_used="$(fetch_with_mirrors "$manifest_url" "$WORK_DIR/manifest.json" 25 || true)"
+	if [ -z "$mirror_used" ]; then
+		ota_log "FATAL: Failed to download manifest from $manifest_url"
+		set_job_state "failed" 5 "Failed to download manifest" "Network unreachable (GitHub & mirrors failed)"
+		exit 1
+	fi
+	ota_log "Manifest downloaded via $mirror_used"
+
+	eval "$(ucode - "$WORK_DIR/manifest.json" "$VER_FILE" "$target_slot" <<'UCEOF'
+import { readfile } from 'fs';
+let mf = json(readfile(ARGV[0]));
+let loc = {};
+try { loc = json(readfile(ARGV[1]) ?? '{}'); } catch (e) {}
+let slot = ARGV[2];
+let a = (slot == 'a') ? mf.assets.slot_a : mf.assets.slot_b;
+let m = mf.assets.modem_b ?? {};
+function q(v) { return "'" + replace('' + (v ?? ''), "'", "'\\''") + "'"; }
+print('REMOTE_VER=' + q(mf.version) + '\n');
+print('REMOTE_BC=' + q(mf.buildCode) + '\n');
+print('LOCAL_BC=' + q(loc.buildCode ?? 0) + '\n');
+print('DL_URL=' + q(a.url) + '\n');
+print('DL_SHA=' + q(lc(a.sha256 ?? '')) + '\n');
+print('BOOT_SHA=' + q(lc(a.boot_sha256 ?? '')) + '\n');
+print('ROOTFS_SHA=' + q(lc(a.rootfs_sha256 ?? '')) + '\n');
+print('ROOTFS_SIZE=' + q(a.rootfs_size ?? 0) + '\n');
+print('MODEM_URL=' + q(m.url ?? '') + '\n');
+print('MODEM_GZ_SHA=' + q(lc(m.sha256 ?? '')) + '\n');
+print('MODEM_RAW_SZ=' + q(m.raw_size ?? 83886080) + '\n');
+print('MODEM_RAW_SHA=' + q(lc(m.raw_sha256 ?? '')) + '\n');
+print('DSP_RAW_SZ=' + q(m.dsp_raw_size ?? 6507888) + '\n');
+print('DSP_RAW_SHA=' + q(lc(m.dsp_raw_sha256 ?? '')) + '\n');
+UCEOF
+)"
+
+	if [ "$force_up" != "1" ] && [ "${REMOTE_BC:-0}" -le "${LOCAL_BC:-0}" ] 2>/dev/null; then
+		ota_log "Already up to date (local=$LOCAL_BC remote=$REMOTE_BC)"
+		set_job_state "done" 100 "Already up to date" ""
+		exit 0
+	fi
+
+	# 3. Download standby slot sysupgrade archive
+	set_job_state "downloading" 15 "Downloading v${REMOTE_VER} (Slot ${target_slot})..."
+	ota_log "Downloading $DL_URL ..."
+	tgz_path="$WORK_DIR/sysupgrade.tar.gz"
+	mirror_used="$(fetch_with_mirrors "$DL_URL" "$tgz_path" 300 || true)"
+	if [ -z "$mirror_used" ] || [ ! -s "$tgz_path" ]; then
+		ota_log "FATAL: Firmware archive download failed"
+		set_job_state "failed" 15 "Download failed" "Could not download sysupgrade archive"
+		exit 1
+	fi
+	ota_log "Downloaded $(wc -c < "$tgz_path") bytes via $mirror_used"
+
+	# 4. Verify archive SHA-256 & extract
+	set_job_state "verifying" 35 "Verifying firmware SHA-256..."
+	got_sha="$(sha256sum "$tgz_path" | awk '{print $1}')"
+	if [ "$got_sha" != "$DL_SHA" ]; then
+		ota_log "FATAL: Archive SHA-256 mismatch ($got_sha != $DL_SHA)"
+		set_job_state "failed" 35 "SHA-256 verification failed" "Archive checksum mismatch"
+		exit 1
+	fi
+	ota_log "Archive SHA-256 verified OK ($got_sha)"
+
+	extract_dir="$WORK_DIR/unpack"
+	mkdir -p "$extract_dir"
+	tar -xzf "$tgz_path" -C "$extract_dir"
+	rm -f "$tgz_path"
+
+	boot_img="$extract_dir/boot_${target_slot}.img"
+	rootfs_img="$(ls "$extract_dir"/*rootfs.squashfs 2>/dev/null | head -n 1)"
+	if [ ! -f "$boot_img" ] || [ ! -f "$rootfs_img" ]; then
+		ota_log "FATAL: Extracted archive missing boot or rootfs"
+		set_job_state "failed" 40 "Invalid archive structure" "Missing boot or rootfs image"
+		exit 1
+	fi
+
+	local boot_sz got_bsha got_rsha actual_rsz
+	boot_sz="$(wc -c < "$boot_img")"
+	actual_rsz="$(wc -c < "$rootfs_img")"
+	got_bsha="$(sha256sum "$boot_img" | awk '{print $1}')"
+	got_rsha="$(sha256sum "$rootfs_img" | awk '{print $1}')"
+	if [ "$boot_sz" != "33554432" ] || [ "$got_bsha" != "$BOOT_SHA" ]; then
+		ota_log "FATAL: boot_${target_slot}.img verify failed ($boot_sz / $got_bsha != $BOOT_SHA)"
+		set_job_state "failed" 42 "Boot image verify failed" "boot.img SHA-256 mismatch"
+		exit 1
+	fi
+	if [ "$actual_rsz" != "$ROOTFS_SIZE" ] || [ $((actual_rsz % 65536)) -ne 0 ] || [ "$got_rsha" != "$ROOTFS_SHA" ]; then
+		ota_log "FATAL: rootfs verify failed ($actual_rsz / $got_rsha != $ROOTFS_SHA)"
+		set_job_state "failed" 44 "RootFS verify failed" "rootfs SHA-256 or alignment mismatch"
+		exit 1
+	fi
+	ota_log "Extracted boot_${target_slot}.img (32 MiB) & rootfs ($actual_rsz B) verified OK"
+
+	# 5. Flash & readback-verify standby boot partition
+	set_job_state "flashing_boot" 50 "Flashing signed kernel to Slot ${target_slot}..."
+	dd if="$boot_img" of="$target_boot_dev" bs=1048576 conv=fsync 2>/dev/null
+	sync
+	got_bsha="$(fast_read_bytes "$target_boot_dev" 33554432 | sha256sum | awk '{print $1}')"
+	if [ "$got_bsha" != "$BOOT_SHA" ]; then
+		ota_log "FATAL: $target_boot_dev readback mismatch ($got_bsha != $BOOT_SHA)"
+		set_job_state "failed" 55 "Boot readback failed" "eMMC boot partition readback mismatch"
+		exit 1
+	fi
+	rm -f "$boot_img"
+	ota_log "Verified $target_boot_dev readback OK"
+
+	# 6. Flash & readback-verify standby rootfs partition
+	set_job_state "flashing_rootfs" 62 "Flashing RootFS to Slot ${target_slot}..."
+	dd if="$rootfs_img" of="$target_root_dev" bs=65536 conv=fsync 2>/dev/null
+	sync
+	got_rsha="$(dd if="$target_root_dev" bs=65536 count=$((actual_rsz / 65536)) 2>/dev/null | sha256sum | awk '{print $1}')"
+	if [ "$got_rsha" != "$ROOTFS_SHA" ]; then
+		ota_log "FATAL: $target_root_dev readback mismatch ($got_rsha != $ROOTFS_SHA)"
+		set_job_state "failed" 70 "RootFS readback failed" "eMMC rootfs readback mismatch"
+		exit 1
+	fi
+	rm -f "$rootfs_img"
+	ota_log "Verified $target_root_dev readback OK"
+
+	# 7. Optional automatic Slot B native signed modem sync (ONLY when targeting Slot B & DSP matches!)
+	if [ "$target_slot" = "b" ] && [ -n "$MODEM_URL" ] && [ -n "$MODEM_RAW_SHA" ]; then
+		local cur_dsp cur_md1
+		cur_dsp="$(fast_read_bytes /dev/mmcblk0p29 "$DSP_RAW_SZ" | sha256sum | awk '{print $1}')"
+		cur_md1="$(fast_read_bytes /dev/mmcblk0p28 "$MODEM_RAW_SZ" | sha256sum | awk '{print $1}')"
+		if [ "$cur_dsp" = "$DSP_RAW_SHA" ] && [ "$cur_md1" != "$MODEM_RAW_SHA" ]; then
+			set_job_state "flashing_modem" 75 "Syncing native signed V86.P56 modem (Slot B)..."
+			ota_log "Downloading Slot B native modem update..."
+			if fetch_with_mirrors "$MODEM_URL" "$WORK_DIR/md1img_b.img.gz" 180 >/dev/null; then
+				if [ "$(sha256sum "$WORK_DIR/md1img_b.img.gz" | awk '{print $1}')" = "$MODEM_GZ_SHA" ] && \
+				   [ "$(gzip -dc "$WORK_DIR/md1img_b.img.gz" | sha256sum | awk '{print $1}')" = "$MODEM_RAW_SHA" ]; then
+					gzip -dc "$WORK_DIR/md1img_b.img.gz" | dd of=/dev/mmcblk0p28 bs=1048576 conv=fsync 2>/dev/null
+					sync
+					if [ "$(fast_read_bytes /dev/mmcblk0p28 "$MODEM_RAW_SZ" | sha256sum | awk '{print $1}')" = "$MODEM_RAW_SHA" ]; then
+						ota_log "Slot B native modem verified OK ($MODEM_RAW_SHA)"
+					else
+						ota_log "WARN: Slot B modem readback mismatch"
+					fi
+				fi
+			fi
+			rm -f "$WORK_DIR/md1img_b.img.gz"
+		fi
+	fi
+
+	# 8. Prepare isolated rootdisk ext4 overlay right after rootfs + trial-guard rollback config
+	set_job_state "preparing_overlay" 85 "Preparing Slot ${target_slot} overlay & rollback guard..."
+	local seed_dir="$WORK_DIR/ov_seed" ov_img="$WORK_DIR/ov.ext4" bootctrl_hex
+	bootctrl_hex="$(hexdump -v -s 2048 -n 32 -e '1/1 "%02x"' /dev/mmcblk0p1)"
+	if [ "${#bootctrl_hex}" != "64" ] || [ "$(printf '%s' "$bootctrl_hex" | cut -c 9-20)" != "424341420102" ]; then
+		ota_log "FATAL: misc BACB header invalid ($bootctrl_hex)"
+		set_job_state "failed" 85 "Invalid misc bootctrl" "Unexpected BACB header in misc"
+		exit 1
+	fi
+
+	mkdir -p "$seed_dir/upper/etc/config" "$seed_dir/work"
+	ln -sfn 2 "$seed_dir/.fs_state"
+	if [ "$keep_cfg" = "1" ]; then
+		for _cf in network wireless dhcp firewall dropbear system luci turboacc openclash nikki passwall homeproxy lucky samba4 ddns uhttpd; do
+			[ -f "/etc/config/$_cf" ] && cp -f "/etc/config/$_cf" "$seed_dir/upper/etc/config/$_cf" 2>/dev/null || true
+		done
+		[ -f /etc/shadow ] && cp -f /etc/shadow "$seed_dir/upper/etc/shadow" 2>/dev/null || true
+		[ -d /etc/dropbear ] && cp -a /etc/dropbear "$seed_dir/upper/etc/dropbear" 2>/dev/null || true
+		# Ensure new Aurora + trilingual languages are registered even when keeping config
+		if [ -f "$seed_dir/upper/etc/config/luci" ]; then
+			grep -q "option en " "$seed_dir/upper/etc/config/luci" || sed -i "/config internal 'languages'/a\\
+	option en 'English'\\
+	option ja '日本語 (Japanese)'" "$seed_dir/upper/etc/config/luci" 2>/dev/null || true
+		fi
+		ota_log "Preserved user configuration into Slot $target_slot overlay"
+	fi
+
+	cat > "$seed_dir/upper/etc/air6-trial.conf" <<EOF
+ORIG_SLOT='$active_slot'
+TRIAL_SLOT='$target_slot'
+SAVED_BOOTCTRL_HEX='$bootctrl_hex'
+TRIAL_TIMEOUT_SEC='600'
+EOF
+	rm -f "$seed_dir/upper/etc/.air6_trial_confirmed"
+
+	/usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -L rootfs_data -d "$seed_dir" "$ov_img" 9216
+	dd if="$ov_img" of="$target_root_dev" bs=65536 seek=$((actual_rsz / 65536)) conv=fsync 2>/dev/null
+	sync
+	local ext4_magic got_rsha2
+	ext4_magic="$(hexdump -v -s $((actual_rsz + 1080)) -n 2 -e '1/1 "%02x"' "$target_root_dev")"
+	got_rsha2="$(dd if="$target_root_dev" bs=65536 count=$((actual_rsz / 65536)) 2>/dev/null | sha256sum | awk '{print $1}')"
+	if [ "$ext4_magic" != "53ef" ] || [ "$got_rsha2" != "$ROOTFS_SHA" ]; then
+		ota_log "FATAL: Overlay/RootFS post-check failed (magic=$ext4_magic)"
+		set_job_state "failed" 90 "Overlay check failed" "ext4 magic or rootfs verification failed"
+		exit 1
+	fi
+	ota_log "Slot $target_slot overlay & 10m auto-rollback guard verified OK"
+
+	# 9. Arm LK TRY=1 single-boot token in misc -> reboot cleanly!
+	set_job_state "arming_slot" 95 "Arming Slot ${target_slot} boot token (LK TRY=1)..."
+	local exp_sub got_sub
+	if [ "$target_slot" = "b" ]; then
+		printf '\016\000\001\000\000\017\001\000\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
+		exp_sub="0e000100000f01000000"
+	else
+		printf '\017\001\000\000\000\016\000\001\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
+		exp_sub="0f010000000e00010000"
+	fi
+	sync
+	got_sub="$(hexdump -v -s 2060 -n 10 -e '1/1 "%02x"' /dev/mmcblk0p1)"
+	if [ "$got_sub" != "$exp_sub" ]; then
+		ota_log "FATAL: misc token readback mismatch ($got_sub != $exp_sub)"
+		set_job_state "failed" 95 "Boot token write failed" "misc readback mismatch"
+		exit 1
+	fi
+
+	ota_log "=== OTA v${REMOTE_VER} staged on Slot ${target_slot}; rebooting in 4s ==="
+	set_job_state "rebooting" 100 "Upgrade complete! Rebooting into Slot ${target_slot}..."
+	sleep 4
+	sync
+	ubus call system reboot >/dev/null 2>&1 || /sbin/reboot
+}
+
+cmd_upgrade() {
+	local keep_cfg=1 force_up=0 custom_url=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--keep-config) shift; keep_cfg="${1:-1}" ;;
+			--force)       shift; force_up="${1:-0}" ;;
+			--url)         shift; custom_url="${1:-}" ;;
+		esac
+		shift
+	done
+	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+		ucode -e 'print(sprintf("%J\n", { ok: false, error: "An OTA upgrade job is already running" }));'
+		return 0
+	fi
+	set_job_state "starting" 2 "Starting OTA worker..."
+	( run_upgrade_worker "$keep_cfg" "$force_up" "$custom_url" ) </dev/null >/dev/null 2>&1 &
+	ucode -e 'print(sprintf("%J\n", { ok: true, started: true }));'
+}
+
+cmd_confirm() {
+	if [ -x /usr/sbin/qwrt-slot-confirm ] && /usr/sbin/qwrt-slot-confirm >/dev/null 2>&1; then
+		ucode -e 'print(sprintf("%J\n", { ok: true, confirmed: true }));'
+	else
+		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Failed to confirm current slot" }));'
+	fi
+}
+
+cmd_rollback() {
+	if [ -x /usr/sbin/qwrt-slot-rollback ]; then
+		( sleep 2; /usr/sbin/qwrt-slot-rollback ) </dev/null >/dev/null 2>&1 &
+		ucode -e 'print(sprintf("%J\n", { ok: true, rebooting: true }));'
+	else
+		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Rollback tool unavailable" }));'
+	fi
+}
+
+case "${1:-status}" in
+	status)   cmd_status ;;
+	check)    shift; cmd_check "${1:-}" ;;
+	upgrade)  shift; cmd_upgrade "$@" ;;
+	confirm)  cmd_confirm ;;
+	rollback) cmd_rollback ;;
+	*)        ucode -e 'print(sprintf("%J\n", { ok: false, error: "Unknown OTA command" }));' ;;
+esac

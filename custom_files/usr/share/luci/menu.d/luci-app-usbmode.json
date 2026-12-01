@@ -1,0 +1,15 @@
+{
+  "admin/system/usbmode": {
+    "title": "USB Mode",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "usbmode/index"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-usbmode"
+      ]
+    }
+  }
+}

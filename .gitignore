@@ -1,0 +1,24 @@
+# Build outputs & large release bundles (published via GitHub Releases)
+release_out/
+SP_Flash_Package/
+SPFlashTool.zip
+*.zip
+*.tar.gz
+*.img
+!images/*.img.gz
+!images/*.img.gz.part.*
+!tools/spft/*.img.gz
+
+# Device backups & private calibration dumps (NEVER commit!)
+device_backups/
+*_backup*/
+*.bak
+*.nvdata
+
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+*.orig
+*.tmp

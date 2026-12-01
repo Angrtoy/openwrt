@@ -1,0 +1,51 @@
+#!/bin/sh /etc/rc.common
+# Pre-MD1 hardware & NVRAM guard (runs at START=09, right after S00air6-storage and BEFORE S111nvram_daemon / S122ccci_fsd / S143ccci_mdinit):
+# 1. Ensures CALIBRAT/NL06_001 and NVD_DATA/NLCA_001 are provisioned & SoftBank NR11_001/D2A0* locks are removed before MD1 boots.
+# 2. Unbinds mtk-md-cooling-tx-pwr and disables md* thermal zones.
+START=09
+
+prepare_md1_env() {
+	if [ -w /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/unbind ] && [ -e /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/tx-pwr ]; then
+		echo tx-pwr > /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/unbind 2>/dev/null || true
+	fi
+	for z in /sys/class/thermal/thermal_zone*; do
+		[ -r "$z/type" ] && [ -w "$z/mode" ] || continue
+		case "$(cat "$z/type" 2>/dev/null)" in
+			md*) echo disabled > "$z/mode" 2>/dev/null || true ;;
+		esac
+	done
+
+	if [ -f /etc/nvmem_11_1.bin ] && [ -e /sys/bus/nvmem/devices/mtk-devinfo0/nvmem ]; then
+		grep -qs '/sys/bus/nvmem/devices/mtk-devinfo0/nvmem' /proc/mounts || \
+			mount --bind /etc/nvmem_11_1.bin /sys/bus/nvmem/devices/mtk-devinfo0/nvmem 2>/dev/null || true
+	fi
+
+	rm -f /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NR11_001 /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/D2A0* 2>/dev/null || true
+
+	local nl06_seed=/data/NL06_001_patched
+	[ -f "$nl06_seed" ] || nl06_seed=/usr/lib/air6-nr/NL06_001_patched
+	if [ -f "$nl06_seed" ] && [ -d /mnt/vendor/nvdata/md/NVRAM/CALIBRAT ]; then
+		local src_md5 cur_md5
+		src_md5=$(md5sum "$nl06_seed" 2>/dev/null | awk '{print $1}')
+		cur_md5=$(md5sum /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null | awk '{print $1}')
+		if [ -n "$src_md5" ] && [ "$cur_md5" != "$src_md5" ]; then
+			cp -f "$nl06_seed" /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null || true
+			chmod 644 /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null || true
+		fi
+	fi
+
+	local nlca_seed=/data/NLCA_001_2cc
+	[ -f "$nlca_seed" ] || nlca_seed=/usr/lib/air6-nr/NLCA_001_2cc
+	if [ -f "$nlca_seed" ] && [ -d /mnt/vendor/nvdata/md/NVRAM/NVD_DATA ]; then
+		local src_ca cur_ca
+		src_ca=$(md5sum "$nlca_seed" 2>/dev/null | awk '{print $1}')
+		cur_ca=$(md5sum /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001 2>/dev/null | awk '{print $1}')
+		if [ -n "$src_ca" ] && [ "$cur_ca" != "$src_ca" ]; then
+			cp -f "$nlca_seed" /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001 2>/dev/null || true
+			chmod 644 /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001 2>/dev/null || true
+		fi
+	fi
+}
+
+boot() { prepare_md1_env; }
+start() { prepare_md1_env; }

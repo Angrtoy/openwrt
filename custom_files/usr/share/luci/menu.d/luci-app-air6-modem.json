@@ -1,0 +1,46 @@
+{
+  "admin/modem": {
+    "title": "5G Cellular",
+    "order": 25,
+    "action": {
+      "type": "firstchild"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-air6-modem"
+      ]
+    }
+  },
+  "admin/modem/overview": {
+    "title": "Cellular & CA Status",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "air6_modem/overview"
+    }
+  },
+  "admin/modem/lock": {
+    "title": "Band & Cell Lock",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "air6_modem/lock"
+    }
+  },
+  "admin/modem/sms": {
+    "title": "SMS Messages",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "air6_modem/sms"
+    }
+  },
+  "admin/modem/terminal": {
+    "title": "AT Console & A/B Slots",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "air6_modem/terminal"
+    }
+  }
+}

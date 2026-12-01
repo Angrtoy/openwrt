@@ -1,0 +1,14 @@
+#!/bin/sh
+# On SP Flash Tool V6 first boot, userdata_init.img carries LABEL=air6_spft_init.
+# Format /dev/mmcblk0p43 cleanly as ext4 user_data (/data) before S00air6-storage runs.
+# Per-slot /overlay is handled natively by fstools rootdisk_driver inside p26 / p39!
+do_air6_spft_userdata_init() {
+	local dev="/dev/mmcblk0p43"
+	[ -b "$dev" ] || return 0
+	local lbl="$(/usr/sbin/blkid -s LABEL -o value "$dev" 2>/dev/null || true)"
+	if [ "$lbl" = "air6_spft_init" ] && [ -x /usr/sbin/mke2fs ]; then
+		/usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -L user_data "$dev" 2>/dev/null || true
+		sync
+	fi
+}
+boot_hook_add preinit_main do_air6_spft_userdata_init

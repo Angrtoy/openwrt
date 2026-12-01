@@ -1,0 +1,1 @@
+meta nfproto ipv4 meta l4proto udp fullcone comment "Air6 UDP-only FullCone NAT1"

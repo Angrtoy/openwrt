@@ -1,0 +1,22 @@
+#!/bin/sh
+# Flash-safe one-shot boot diagnostic archiver (no respawn, bounded logread -l 400 so logd never leaks RAM)
+umask 077
+BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "unknown")
+RAM_DIR="/tmp/air6-bootlogs/boot-$BOOT"
+[ -f "$RAM_DIR/.done" ] && exit 0
+mkdir -p "$RAM_DIR" || exit 0
+
+dmesg 2>/dev/null | tail -c 262144 > "$RAM_DIR/kernel.txt"
+timeout -s KILL 3 logread -l 400 2>/dev/null > "$RAM_DIR/system.txt" || true
+
+mkdir -p /sys/fs/pstore 2>/dev/null || true
+grep -q ' /sys/fs/pstore ' /proc/mounts 2>/dev/null || mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+if ls /sys/fs/pstore/* >/dev/null 2>&1; then
+	DATA_ROOT="/data/air6-bootlogs"
+	grep -qs ' /data ' /proc/mounts || DATA_ROOT="$RAM_DIR"
+	mkdir -p "$DATA_ROOT/pstore-$BOOT" 2>/dev/null || true
+	cp -f /sys/fs/pstore/* "$DATA_ROOT/pstore-$BOOT/" 2>/dev/null || true
+	rm -f /sys/fs/pstore/* 2>/dev/null || true
+fi
+touch "$RAM_DIR/.done"
+exit 0

@@ -1,0 +1,14 @@
+{
+  "admin/system/air6-firmware": {
+    "title": "Air6 Firmware",
+    "action": {
+      "type": "view",
+      "path": "air6/firmware"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-air6-firmware"
+      ]
+    }
+  }
+}

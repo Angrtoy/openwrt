@@ -1,0 +1,10 @@
+'use strict';'require baseclass';'require rpc';'require ui';var callClients=rpc.declare({object:'luci.clients',method:'status',expect:{}});var callSetLimit=rpc.declare({object:'luci.clients',method:'set_limit',params:['mac','on']});function fmtBytes(v){return(v>0)?String.format('%1024.2mB',v):'-';}
+function hostText(c){if(c.host&&c.vendor)
+return'%s (%s)'.format(c.host,c.vendor);if(c.host)
+return c.host;if(c.vendor)
+return c.vendor;return'-';}
+function connText(c){if(!c.band)
+return _('Wired');return(c.band.indexOf('+')>=0)?'WiFi MLO '+c.band.split('+').join(' + '):'WiFi '+c.band;}
+return baseclass.extend({title:_('Connected Devices'),load:function(){return L.resolveDefault(callClients(),{});},render:function(data){var clients=(data&&data.clients)?data.clients:[];var table=new L.ui.Table([_('Hostname'),_('IP address'),_('MAC address'),_('Connection'),E('span', { title: _('Cumulative IPv4 traffic for current IP (including router access); resets on reboot or counter rebuild.') }, _('Current IP Traffic (IPv4)')),''],{id:'clients',sortable:[true,true,true,true,true,true,true,false],captionClasses:[null,null,'hide-xs',null,null,null,null,null]},E('em',{},[_('No devices found.')]));var self=this;table.update(clients.map(function(c){var btn=E('button',{'class':'btn cbi-button '+(c.limited?'cbi-button-reset':'cbi-button-apply'),'click':ui.createHandlerFn(self,function(ev){ev.target.disabled=true;return L.resolveDefault(callSetLimit(c.mac,c.limited?'0':'1'),{}).then(function(res){if(res&&res.result){c.limited=!c.limited;ui.addNotification(null,E('p',{},c.limited?_('Blocked: %s').format(c.host||c.mac):_('Unblocked: %s').format(c.host||c.mac)),'info');}
+else{ui.addNotification(null,E('p',{},_('Operation failed.')),'error');}
+ev.target.disabled=false;ev.target.textContent=c.limited?_('Unblock'):_('Block');ev.target.className='btn cbi-button '+(c.limited?'cbi-button-reset':'cbi-button-apply');});})},[c.limited?_('Unblock'):_('Block')]);return[hostText(c),c.ip||'-',c.mac,connText(c),[(c.rxtotal||0)+(c.txtotal||0),'↓'+fmtBytes(c.rxtotal)+' ↑'+fmtBytes(c.txtotal)],btn];}));return table.render();}});

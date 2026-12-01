@@ -1,0 +1,4 @@
+# Kernel-level local & WAN attack-surface hardening for SoftBank Air6
+iif != "lo" tcp dport 17171 drop comment "Air6 seal external raw AT socket :17171"
+iifname "ccmni*" tcp dport { 22, 53, 80, 139, 443, 445, 3702, 5355, 7681, 17171 } drop comment "Air6 seal WAN management TCP ports"
+iifname "ccmni*" udp dport { 53, 67, 137, 138, 3702, 5353, 5355 } drop comment "Air6 seal WAN management UDP ports"

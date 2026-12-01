@@ -1,0 +1,43 @@
+'use strict';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+import { readfile, popen, mkdir, rmdir, glob } from 'fs';
+import { create } from 'air6.mlo';
+
+function read(cmd) {
+ const p=popen(cmd+' 2>/dev/null','r');if(!p)return '';
+ const s=p.read('all') || '';p.close();return s;
+}
+function station_links() {
+ const result={};
+ for(let path in glob('/sys/kernel/debug/ieee80211/phy*/netdev:air6-mld/stations/*/link-*/addr')) {
+  const m=match(path,/\/stations\/([0-9a-f:]+)\/link-([0-9]+)\/addr$/);
+  const address=trim(readfile(path) || '');
+  if(!m || !match(address,/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/))continue;
+  result[m[1]] ??= [];
+  push(result[m[1]],{id:+m[2],address:address});
+ }
+ return result;
+}
+function invoke(method,args) {
+ const mutating=method!='status',lock='/var/run/air6-mlo.lock';
+ if(mutating && !mkdir(lock,448))return {ok:false,error:'Another MLO change is in progress'};
+ let result;
+ try {
+  const c=cursor();c.load('wireless');c.load('air6_mlo');
+  const service=create(c,{
+   board:()=>json(readfile('/etc/board.json') || '{}'),
+   hostapd_status:()=>{const b=connect();return b?b.call('hostapd','status',{}):null;},
+   read_iw:()=>({info:read('iw dev air6-mld info'),stations:read('iw dev air6-mld station dump'),station_links:station_links()}),
+   reload:()=>system('(sleep 1; /sbin/wifi reload >/tmp/air6-mlo-reload.log 2>&1) </dev/null >/dev/null 2>&1 &')
+  });
+  result=service[method](args || {});
+ } catch(e) { result={ok:false,error:''+e}; }
+ if(mutating)rmdir(lock);
+ return result;
+}
+return {'luci.air6mlo':{
+ status:{call:()=>invoke('status')},
+ configure:{args:{ssid:'',encryption:'sae',key:'',devices:[],modes:{},hidden:false,exclusive:true},call:(r)=>invoke('configure',r.args)},
+ disable:{call:()=>invoke('disable')}
+}};

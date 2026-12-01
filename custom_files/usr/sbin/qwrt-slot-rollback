@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+if ! grep -qx 'PARTNAME=misc' /sys/class/block/mmcblk0p1/uevent 2>/dev/null; then
+	echo "[FATAL] /dev/mmcblk0p1 is not misc partition!" >&2
+	exit 1
+fi
+CUR_SLOT=""
+for _t in $(cat /proc/cmdline 2>/dev/null); do
+	case "$_t" in
+		bootslot=a) CUR_SLOT="a" ;;
+		bootslot=b) CUR_SLOT="b" ;;
+	esac
+done
+case "$CUR_SLOT" in
+	a)
+		OTHER="b"
+		printf '\016\000\001\000\000\017\000\001\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
+		;;
+	b)
+		OTHER="a"
+		printf '\017\000\001\000\000\016\000\001\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
+		;;
+	*)
+		echo "[FATAL] Unknown bootslot: '$CUR_SLOT'" >&2
+		exit 1
+		;;
+esac
+sync
+echo "=================================================================="
+echo " [OK] 已将启动槽位切换回 Slot $(echo "$OTHER" | tr 'ab' 'AB')，3 秒后自动重启进入该槽位系统 ..."
+echo "=================================================================="
+sleep 3
+reboot

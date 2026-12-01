@@ -1,0 +1,39 @@
+{
+	"luci-app-turboacc": {
+		"description": "Grant access to QWRT T830 Turbo ACC Pro Network & Kernel Acceleration",
+		"read": {
+			"uci": [ "turboacc", "dhcp", "firewall" ],
+			"cgi-io": [ "exec" ],
+			"file": {
+				"/www/cgi-bin/air6-modem-api": [ "exec" ],
+				"/etc/init.d/turboacc": [ "exec" ],
+				"/bin/sh": [ "exec" ],
+				"/proc/modules": [ "read" ],
+				"/proc/swaps": [ "read" ],
+				"/proc/air6_t830_boost": [ "read" ],
+				"/proc/hnat/*": [ "read" ],
+				"/proc/sys/net/core/default_qdisc": [ "read" ],
+				"/proc/sys/net/ipv4/tcp_congestion_control": [ "read" ],
+				"/proc/sys/net/ipv4/tcp_available_congestion_control": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "turboacc", "dhcp", "firewall" ],
+			"file": {
+				"/etc/init.d/turboacc": [ "exec" ]
+			}
+		}
+	},
+	"luci-app-air6-modem": {
+		"description": "Grant access to Air6 5G SA Modem, Carrier Aggregation, Cell Lock, SMS and Slot Control",
+		"read": {
+			"uci": [ "network", "wireless", "dhcp" ],
+			"file": {
+				"/tmp/air6_modem_cache.json": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "network", "wireless", "dhcp" ]
+		}
+	}
+}

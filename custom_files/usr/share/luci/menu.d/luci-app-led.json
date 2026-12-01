@@ -1,0 +1,15 @@
+{
+  "admin/system/led": {
+    "title": "Status LED",
+    "order": 33,
+    "action": {
+      "type": "view",
+      "path": "led/index"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-led"
+      ]
+    }
+  }
+}

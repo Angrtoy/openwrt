@@ -1,0 +1,15 @@
+{
+  "admin/network/air6-mlo": {
+    "title": "Wi-Fi 7 MLO",
+    "order": 41,
+    "action": {
+      "type": "view",
+      "path": "air6/mlo"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-air6-mlo"
+      ]
+    }
+  }
+}

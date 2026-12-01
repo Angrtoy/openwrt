@@ -1,0 +1,14 @@
+{
+  "admin/system/rawdata": {
+    "title": "Modem Raw Data",
+    "action": {
+      "type": "view",
+      "path": "rawdata/index"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-rawdata"
+      ]
+    }
+  }
+}

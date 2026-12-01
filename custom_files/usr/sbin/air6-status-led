@@ -1,0 +1,261 @@
+#!/bin/sh
+# Air6 front panel: mirror stock LED state and real Wi-Fi interface state.
+# CSQ plus CPIN/COPS fallback are queried at most once per 30s ONLY when MD1 is md1:4 and no RF calibration lock exists.
+# No network/radio changes, no DTB/kernel/reset/SoC GPIO writes.
+set -eu
+bus=2
+addr=0x5b
+leds=/sys/class/leds
+lock=/tmp/air6-status-led.lock
+state=/tmp/air6-status-led.state
+backup=/tmp/air6-status-led-with-level.before
+mode=${1:-once}
+signal_csq=-1
+signal_good=0
+signal_next=0
+signal_text=unknown
+signal_bars=0
+fallback_sim=-1
+fallback_registered=0
+fallback_nr=0
+fallback_next=0
+config_bool() {
+    value=$(uci -q get "air6_led.config.$1") || value=1
+    [ "$value" != 0 ]
+}
+poll_interval=$(uci -q get air6_led.config.poll_interval) || poll_interval=2
+case "$poll_interval" in ''|*[!0-9]*) poll_interval=2 ;; esac
+[ "$poll_interval" -ge 2 ] && [ "$poll_interval" -le 60 ] || poll_interval=2
+
+modem_ipc_ready() {
+    [ -f /var/run/air6-replay.completed ] || return 1
+    [ ! -d /tmp/air6-b3-apply.lock ] || return 1
+    [ ! -d /tmp/air6-nr-worker.lock ] || return 1
+    grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null || return 1
+    return 0
+}
+
+fallback_update() {
+    read -r uptime ignored </proc/uptime
+    now=${uptime%%.*}
+    [ "$mode" != probe ] && [ "$now" -ge "$fallback_next" ] || return 0
+    modem_ipc_ready || return 0
+    fallback_next=$((now + 30))
+    cpin=$(timeout -s KILL 4 atcmd 'AT+CPIN?' 3000 2>/dev/null) || cpin=
+    case "$cpin" in *READY*) fallback_sim=1 ;; *'+CPIN:'*) fallback_sim=0 ;; *) fallback_sim=-1 ;; esac
+    cops=$(timeout -s KILL 4 atcmd 'AT+COPS?' 3000 2>/dev/null) || cops=
+    fallback_registered=0 fallback_nr=0
+    act=$(printf '%s\n' "$cops" | tr -d '\r' | awk -F, '/^\+COPS:/ && NF>=4 {gsub(/ /,"",$4);print $4}')
+    case "$act" in
+        11|13) fallback_registered=1; fallback_nr=1 ;;
+        0|2|3|4|5|6|7|8|9|10|12) fallback_registered=1 ;;
+    esac
+}
+wifi_power_feedback() {
+    [ -r /var/run/air6-wifi-power-level ] || return 0
+    read -r power_level power_until </var/run/air6-wifi-power-level || return 0
+    case "$power_level" in 0|1|2|3) ;; *) return 0 ;; esac
+    case "$power_until" in ''|*[!0-9]*) return 0 ;; esac
+    read -r uptime ignored </proc/uptime
+    [ "${uptime%%.*}" -lt "$power_until" ] || return 0
+    out0=$((out0 | 128)); out1=$((out1 | 112))
+    case "$power_level" in
+        0) out0=$((out0 & 127)) ;;
+        1) out1=$((out1 & 239)) ;;
+        2) out1=$((out1 & 207)) ;;
+        3) out1=$((out1 & 143)) ;;
+    esac
+    signal_bars="wifi-power-$power_level"
+}
+apply_preferences() {
+    config_bool status || out0=$((out0 | 64))
+    config_bool sim || out0=$((out0 | 6))
+    config_bool lte || out0=$((out0 | 56))
+    if ! config_bool wifi; then out0=$((out0 | 1)); out1=$((out1 | 12)); fi
+    if ! config_bool level; then out0=$((out0 | 128)); out1=$((out1 | 112)); fi
+}
+
+getreg() {
+    raw=$(i2cget -y "$bus" "$addr" "$1" b)
+    case "$raw" in
+        0x[0-9a-fA-F][0-9a-fA-F]) printf '%s\n' "$((raw))" ;;
+        *) echo "Invalid I2C response: $raw" >&2; return 1 ;;
+    esac
+}
+update() {
+    reg=$1 mask=$2 value=$3
+    old=$(getreg "$reg")
+    new=$(( (old & (255 ^ mask)) | (value & mask) ))
+    [ "$old" -eq "$new" ] || i2cset -y "$bus" "$addr" "$reg" "$new" b
+}
+readnum() {
+    value=
+    [ -r "$1" ] && read -r value <"$1"
+    case "$value" in ''|*[!0-9]*) printf '%s\n' -1 ;; *) printf '%s\n' "$value" ;; esac
+}
+interface_up() {
+    [ -r "/sys/class/net/$1/operstate" ] || return 1
+    read -r value <"/sys/class/net/$1/operstate"
+    [ "$value" = up ] || return 1
+    [ "$(readnum "/sys/class/net/$1/carrier")" -eq 1 ] || return 1
+    [ -r "/sys/class/net/$1/flags" ] || return 1
+    read -r value <"/sys/class/net/$1/flags"
+    case "$value" in 0x[0-9a-fA-F]*) ;; *) return 1 ;; esac
+    [ "$((value & 1))" -eq 1 ]
+}
+signal_update() {
+    read -r uptime ignored </proc/uptime
+    signal_now=${uptime%%.*}
+    if [ "$mode" != probe ] && [ "$signal_now" -ge "$signal_next" ] && modem_ipc_ready; then
+        signal_next=$((signal_now + 30))
+        reply=$(timeout -s KILL 4 atcmd 'AT+CSQ' 3000 2>/dev/null) || reply=
+        csq=$(printf '%s\n' "$reply" | sed -n 's/^[[:space:]]*+CSQ:[[:space:]]*\([0-9][0-9]*\),.*/\1/p' | head -n 1)
+        case "$csq" in
+            ''|*[!0-9]*) ;;
+            *) if [ "$csq" -le 31 ]; then signal_csq=$csq; signal_good=$signal_now; fi ;;
+        esac
+    fi
+    signal_text=unknown signal_bars=0
+    if [ "$signal_csq" -ge 0 ] && [ "$((signal_now - signal_good))" -lt 60 ]; then
+        signal_text=$signal_csq
+        if [ "$signal_csq" -ge 20 ]; then
+            out1=$((out1 & 143)); signal_bars=3
+        elif [ "$signal_csq" -ge 15 ]; then
+            out1=$((out1 & 207)); signal_bars=2
+        elif [ "$signal_csq" -ge 10 ]; then
+            out1=$((out1 & 239)); signal_bars=1
+        else
+            out0=$((out0 & 127)); signal_bars=weak-red
+        fi
+    fi
+}
+calculate() {
+    out0=255 out1=124
+    sim=$(readnum "$leds/5g_evb_sim/brightness")
+    system=$(readnum "$leds/5g_evb_system/brightness")
+    nr=$(readnum "$leds/5g_evb_net_mode/brightness")
+    bright=$(readnum "$leds/5g_evb_net_status/brightness")
+    trigger=
+    [ -r "$leds/5g_evb_net_status/trigger" ] && read -r trigger <"$leds/5g_evb_net_status/trigger"
+    delay_on=$(readnum "$leds/5g_evb_net_status/delay_on")
+    delay_off=$(readnum "$leds/5g_evb_net_status/delay_off")
+    sim_text=unknown net_text=unknown wifi_text=off
+    [ "$system" -gt 0 ] && out0=$((out0 & 191))
+    if [ "$sim" -gt 0 ]; then
+        out0=$((out0 & 251)); sim_text=ready
+    elif [ "$sim" -eq 0 ]; then
+        out0=$((out0 & 253)); sim_text=not-ready
+    fi
+    if [ "$sim" -lt 0 ]; then
+        fallback_update
+        sim=$fallback_sim
+        nr=$fallback_nr
+        bright=$fallback_registered
+        trigger='[none]'
+        system=1
+        out0=$((out0 & 191))
+        if [ "$sim" -gt 0 ]; then out0=$((out0 & 251)); sim_text=ready
+        elif [ "$sim" -eq 0 ]; then out0=$((out0 & 253)); sim_text=not-ready
+        fi
+    fi
+    registered=0 searching=0
+    case "$trigger" in
+        *'[timer]'*)
+            case "$delay_on:$delay_off" in
+                200:1800|125:125) registered=1 ;;
+                1800:200) searching=1 ;;
+            esac
+            ;;
+        *'[none]'*) [ "$bright" -gt 0 ] && registered=1 ;;
+    esac
+    if [ "$sim" -gt 0 ] && [ "$nr" -gt 0 ]; then
+        out0=$((out0 & 223)); net_text=5g
+    elif [ "$sim" -gt 0 ] && [ "$registered" -eq 1 ]; then
+        out0=$((out0 & 239)); net_text=registered-non5g
+    elif [ "$sim" -eq 0 ] || [ "$searching" -eq 1 ] || { [ "$nr" -eq 0 ] && [ "$bright" -eq 0 ]; }; then
+        out0=$((out0 & 247)); net_text=not-registered
+    fi
+    if interface_up rax0; then
+        out0=$((out0 & 254)); wifi_text=6ghz-up
+    elif interface_up ra0 || interface_up rai0; then
+        out1=$((out1 & 247)); wifi_text=2or5ghz-up
+    elif [ -e /sys/class/net/ra0 ] || [ -e /sys/class/net/rai0 ] || [ -e /sys/class/net/rax0 ]; then
+        out1=$((out1 & 251)); wifi_text=interfaces-down
+    fi
+    if [ "$wifi_text" = off ]; then
+        for link in /sys/class/net/*/phy80211; do
+            [ -e "$link" ] || continue
+            ifname=${link%/phy80211}; ifname=${ifname##*/}
+            if interface_up "$ifname"; then
+                out1=$((out1 & 247)); wifi_text=wireless-up
+                break
+            fi
+        done
+    fi
+    signal_text=unknown signal_bars=0
+    if [ "$sim" -gt 0 ] && { [ "$nr" -gt 0 ] || [ "$registered" -eq 1 ]; }; then
+        signal_update
+    else
+        signal_csq=-1
+    fi
+    wifi_power_feedback
+    apply_preferences
+    desired="$out0:$out1"
+}
+
+case "$mode" in once|daemon|probe|restore) ;; *) echo 'Usage: air6-status-led [probe|once|daemon|restore]' >&2; exit 2 ;; esac
+[ "$(getreg 0x10)" -eq 35 ] || { echo 'AW9523 ID mismatch' >&2; exit 1; }
+if [ "$mode" = probe ]; then
+    calculate
+    printf 'SIM=%s NETWORK=%s WIFI=%s CSQ=%s LEVEL=%s desired-low=%s desired-high=%s\n' "$sim_text" "$net_text" "$wifi_text" "$signal_text" "$signal_bars" "$out0" "$out1"
+    for reg in 0x02 0x03 0x04 0x05 0x11 0x12 0x13; do
+        value=$(getreg "$reg"); printf '%s=0x%02x\n' "$reg" "$value"
+    done
+    exit 0
+fi
+mkdir "$lock" 2>/dev/null || { echo 'Status LED service already running' >&2; exit 1; }
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+trap 'exit 0' INT TERM
+if [ "$mode" = restore ]; then
+    [ -r "$backup" ] || exit 1
+    while read -r reg mask value; do
+        case "$reg:$mask" in 0x02:255|0x04:255|0x12:255|0x03:124|0x05:124|0x13:124) ;; *) exit 1 ;; esac
+        case "$value" in ''|*[!0-9]*) exit 1 ;; esac
+        [ "$value" -le 255 ] || exit 1
+    done <"$backup"
+    while read -r reg mask value; do update "$reg" "$mask" "$value"; done <"$backup"
+    exit 0
+fi
+if [ ! -f "$backup" ]; then
+    umask 077
+    for pair in 0x02:255 0x03:124 0x04:255 0x05:124 0x12:255 0x13:124; do
+        reg=${pair%:*}; mask=${pair#*:}; value=$(getreg "$reg")
+        printf '%s %s %s\n' "$reg" "$mask" "$value"
+    done >"$backup.tmp"
+    mv "$backup.tmp" "$backup"
+fi
+while [ -d /tmp/air6-b3-apply.lock ] || [ -d /tmp/air6-nr-worker.lock ]; do sleep 2; done
+previous=
+prepared=0
+while :; do
+    calculate
+    if [ "$desired" != "$previous" ]; then
+        update 0x02 255 "$out0"
+        update 0x03 124 "$out1"
+        if [ "$prepared" -eq 0 ]; then
+            update 0x12 255 255
+            update 0x13 124 124
+            update 0x04 255 0
+            update 0x05 124 0
+            prepared=1
+        fi
+        previous=$desired
+    fi
+    state_text="SIM=$sim_text NETWORK=$net_text WIFI=$wifi_text CSQ=$signal_text LEVEL=$signal_bars AW0=$out0 AW1=$out1"
+    if [ "$state_text" != "${previous_state:-}" ]; then
+        printf '%s\n' "$state_text" >"$state"
+        previous_state=$state_text
+    fi
+    [ "$mode" = daemon ] || break
+    sleep "$poll_interval"
+done

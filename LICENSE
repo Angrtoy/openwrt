@@ -1,0 +1,19 @@
+GNU GENERAL PUBLIC LICENSE
+Version 2, June 1991
+
+This repository distributes OpenWrt-based firmware images, LuCI web modules,
+OTA update tooling, and flashing scripts for the SoftBank Air 6 (MT6990 /
+MediaTek T830) router.
+
+- Original OpenWrt, Linux kernel, LuCI, and GPL-licensed user-space components
+  remain licensed under the GNU General Public License version 2.0 (GPL-2.0-only)
+  or their respective upstream open-source licenses.
+- Custom scripts, LuCI views, ucode RPC handlers, and documentation authored in
+  this repository are released under GPL-2.0-or-later.
+- Proprietary hardware firmware blobs (such as MediaTek/Quectel baseband,
+  preloader, and SoC companion firmwares) remain the property of their
+  respective copyright holders and are redistributed solely as unmodified or
+  hardware-matched device support binaries for personal device interoperability.
+
+Full text of GNU General Public License v2.0:
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt

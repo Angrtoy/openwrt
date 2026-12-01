@@ -1,0 +1,658 @@
+#!/bin/sh /etc/rc.common
+# QWRT Turbo ACC Max Network & Kernel Acceleration Engine (Linux 6.18.65 Next-Gen Edition)
+# Custom-engineered for MediaTek MT6990 (T830) + MT7990 Wi-Fi 7 MLO + MT7531 DSA + RG620T 5G SA + Clash Coexistence
+
+START=92
+STOP=15
+
+balance_t830_irqs_and_rps() {
+	lsmod 2>/dev/null | grep -q '^air6_t830_boost ' || modprobe air6_t830_boost 2>/dev/null || true
+
+	sysctl -w net.core.rps_sock_flow_entries=32768 >/dev/null 2>&1 || true
+	sysctl -w net.core.netdev_max_backlog=16384 >/dev/null 2>&1 || true
+	sysctl -w net.core.netdev_budget=600 >/dev/null 2>&1 || true
+	sysctl -w net.core.netdev_budget_usecs=8000 >/dev/null 2>&1 || true
+	sysctl -w net.core.somaxconn=4096 >/dev/null 2>&1 || true
+	sysctl -w net.core.rmem_max=16777216 >/dev/null 2>&1 || true
+	sysctl -w net.core.wmem_max=16777216 >/dev/null 2>&1 || true
+	sysctl -w net.core.rmem_default=262144 >/dev/null 2>&1 || true
+	sysctl -w net.core.wmem_default=262144 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.tcp_rmem="65536 1048576 16777216" >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.tcp_wmem="65536 1048576 16777216" >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.tcp_limit_output_bytes=1048576 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.ipfrag_high_thresh=20971520 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.udp_rmem_min=16384 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.udp_wmem_min=16384 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.tcp_mtu_probing=1 >/dev/null 2>&1 || true
+	sysctl -w net.ipv4.tcp_fastopen=3 >/dev/null 2>&1 || true
+	sysctl -w net.netfilter.nf_conntrack_max=131072 >/dev/null 2>&1 || true
+	sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=1 >/dev/null 2>&1 || true
+	sysctl -w net.netfilter.nf_conntrack_tcp_ignore_invalid_rst=1 >/dev/null 2>&1 || true
+	sysctl -w net.netfilter.nf_conntrack_tcp_max_retrans=10 >/dev/null 2>&1 || true
+	sysctl -w vm.dirty_expire_centisecs=3000 >/dev/null 2>&1 || true
+	sysctl -w vm.dirty_writeback_centisecs=1500 >/dev/null 2>&1 || true
+	sysctl -w kernel.printk="4 4 1 7" >/dev/null 2>&1 || true
+
+	# MediaTek Official MT6990_CPE 4-Core Hardware Interrupt & NAPI Kthread Isolation:
+	# CPU0 (1): DPMAIF_AP + eMMC + USB3 + PCIe MSI top-half
+	# CPU1 (2): MT6990 Frame Engine RX (hwirq 432) + [napi/mtk_eth-*] (100% L1/L2 cache local!)
+	# CPU2 (4): MT7990 Wi-Fi 7 [mt76-tx phy0] + [napi/phy0-*] primary Wi-Fi 7 MLO engine
+	# CPU3 (8): MED_RX_IRQ (5G HW DL Engine, hwirq 488) + CCIF_AP_DATA + [dpmaif_rx_push] + Ethernet TX (hwirq 440)
+	if [ -r /proc/interrupts ]; then
+		local line irq mask
+		while IFS= read -r line; do
+			irq=$(printf '%s' "$line" | sed -n 's/^[[:space:]]*\([0-9][0-9]*\):.*/\1/p')
+			[ -n "$irq" ] && [ -w "/proc/irq/$irq/smp_affinity" ] || continue
+			mask=""
+			case "$line" in
+				*DPMAIF*|*11230000.mmc*|*11201000.usb*) mask="1" ;;
+				*432*15100000.ethernet*) mask="2" ;;
+				*440*15100000.ethernet*) mask="8" ;;
+				*15100000.ethernet*|*mtk_eth*) mask="2" ;;
+				*mt7996*|*mt7990*|*wed*|*wifi*) mask="4" ;;
+				*MED_RX*|*CCIF_AP*|*MBOX_ISR*) mask="8" ;;
+			esac
+			[ -n "$mask" ] && echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
+		done < /proc/interrupts
+	fi
+
+	# Pin threaded NAPI & MT76/DPMAIF kernel worker threads across CPU1 / CPU2 / CPU3
+	if command -v taskset >/dev/null 2>&1; then
+		local kp kcomm phy_idx=0
+		for kp in /proc/[0-9]*; do
+			[ -r "$kp/comm" ] || continue
+			read -r kcomm < "$kp/comm" 2>/dev/null || continue
+			case "$kcomm" in
+				napi/mtk_eth*)
+					taskset -pc 1 "${kp##*/}" >/dev/null 2>&1 || true
+					;;
+				napi/phy0*)
+					if [ $((phy_idx % 2)) -eq 0 ]; then
+						taskset -pc 2 "${kp##*/}" >/dev/null 2>&1 || true
+					else
+						taskset -pc 1,2 "${kp##*/}" >/dev/null 2>&1 || true
+					fi
+					phy_idx=$((phy_idx + 1))
+					;;
+				mt76-tx*)
+					taskset -pc 2 "${kp##*/}" >/dev/null 2>&1 || true
+					;;
+				dpmaif_rx*)
+					taskset -pc 2,3 "${kp##*/}" >/dev/null 2>&1 || true
+					;;
+			esac
+		done
+	fi
+
+	# MT7990 (mt7996e) Proprietary WA/WM MCU & Dual-PCIe Gen3x2 + HS400 eMMC Tuning
+	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/napi_threaded ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/napi_threaded 2>/dev/null || true
+	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf ] && echo 0 > /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf 2>/dev/null || true
+	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf 2>/dev/null || true
+	[ -w /sys/module/pcie_aspm/parameters/policy ] && echo performance > /sys/module/pcie_aspm/parameters/policy 2>/dev/null || true
+	local pdev
+	for pdev in /sys/bus/pci/devices/*; do
+		[ -w "$pdev/power/control" ] && echo on > "$pdev/power/control" 2>/dev/null || true
+	done
+	if [ -d /sys/block/mmcblk0/queue ]; then
+		echo 0 > /sys/block/mmcblk0/queue/rotational 2>/dev/null || true
+		echo 2 > /sys/block/mmcblk0/queue/rq_affinity 2>/dev/null || true
+		echo 256 > /sys/block/mmcblk0/queue/read_ahead_kb 2>/dev/null || true
+		echo 128 > /sys/block/mmcblk0/queue/nr_requests 2>/dev/null || true
+	fi
+
+	local netpath dev q
+	for netpath in /sys/class/net/*; do
+		[ -e "$netpath" ] || continue
+		dev="${netpath##*/}"
+		ethtool -K "$dev" rx-gro-list off 2>/dev/null || true
+		case "$dev" in
+			ccmni*)
+				echo 2500 > "$netpath/tx_queue_len" 2>/dev/null || true
+				sysctl -w "net.ipv6.conf.$dev.accept_ra=2" >/dev/null 2>&1 || true
+				for q in "$netpath"/queues/rx-*; do
+					[ -d "$q" ] || continue
+					echo 6 > "$q/rps_cpus" 2>/dev/null || true
+					echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+				done
+				;;
+			air6-mld*|ap-mld*|phy*-ap*|wlan*|ra*)
+				echo 2000 > "$netpath/tx_queue_len" 2>/dev/null || true
+				[ -w "$netpath/threaded" ] && echo 1 > "$netpath/threaded" 2>/dev/null || true
+				[ -w "$netpath/brport/multicast_to_unicast" ] && echo 0 > "$netpath/brport/multicast_to_unicast" 2>/dev/null || true
+				[ -w "$netpath/brport/hairpin_mode" ] && echo 0 > "$netpath/brport/hairpin_mode" 2>/dev/null || true
+				for q in "$netpath"/queues/rx-*; do
+					[ -d "$q" ] || continue
+					echo 6 > "$q/rps_cpus" 2>/dev/null || true
+					echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+				done
+				for q in "$netpath"/queues/tx-*; do
+					[ -d "$q" ] || continue
+					echo f > "$q/xps_cpus" 2>/dev/null || true
+				done
+				;;
+			eth0|lan1|lan2|br-lan|usb0)
+				[ "$dev" != "br-lan" ] && echo 2000 > "$netpath/tx_queue_len" 2>/dev/null || true
+				for q in "$netpath"/queues/rx-*; do
+					[ -d "$q" ] || continue
+					echo f > "$q/rps_cpus" 2>/dev/null || true
+					echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+				done
+				for q in "$netpath"/queues/tx-*; do
+					[ -d "$q" ] || continue
+					echo f > "$q/xps_cpus" 2>/dev/null || true
+				done
+				;;
+		esac
+	done
+}
+
+setup_zram_swap() {
+	local enable="$1"
+	if [ "$enable" -eq 1 ]; then
+		lsmod 2>/dev/null | grep -q '^zram ' || modprobe zram 2>/dev/null || true
+		if ! grep -q '/dev/zram0' /proc/swaps 2>/dev/null && [ -b /dev/zram0 ] && [ -w /sys/block/zram0/disksize ]; then
+			echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+			for algo in zstd lz4 lzo-rle; do
+				echo "$algo" > /sys/block/zram0/comp_algorithm 2>/dev/null && break
+			done
+			echo $((512 * 1024 * 1024)) > /sys/block/zram0/disksize 2>/dev/null || true
+			mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 >/dev/null 2>&1 || true
+		fi
+		sysctl -w vm.swappiness=20 >/dev/null 2>&1 || true
+		sysctl -w vm.vfs_cache_pressure=50 >/dev/null 2>&1 || true
+	else
+		grep -q '/dev/zram0' /proc/swaps 2>/dev/null && swapoff /dev/zram0 >/dev/null 2>&1 || true
+	fi
+}
+
+optimize_openclash_coexistence() {
+	[ -f /etc/config/openclash ] || return 0
+	local oc_changed=0
+
+	# 1. Never hard-reject UDP 443 in forward chain (prevents breaking PC/Mac Clash QUIC/Hysteria2/TUIC/HTTP3)
+	if [ "$(uci -q get openclash.config.disable_udp_quic 2>/dev/null)" != "0" ]; then
+		uci -q set openclash.config.disable_udp_quic='0'
+		oc_changed=1
+	fi
+
+	# 2. Prevent Mihomo Sniffer from overwriting pure-IP VLESS-REALITY / Trojan destination IPs from LAN Mac/PC Clash!
+	mkdir -p /etc/openclash/custom
+	cat > /etc/openclash/custom/openclash_custom_sniffer.yaml <<'EOS'
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: false
+  override-destination: false
+  sniff:
+    QUIC:
+      ports: [443]
+      override-destination: false
+    TLS:
+      ports: [443, 8443]
+      override-destination: false
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: false
+  skip-domain:
+    - Mijia Cloud
+    - dlg.io.mi.com
+    - "+.oray.com"
+    - "+.sunlogin.net"
+    - "+.push.apple.com"
+EOS
+	if [ "$(uci -q get openclash.config.enable_meta_sniffer_custom 2>/dev/null)" != "1" ] || \
+	   [ "$(uci -q get openclash.config.enable_meta_sniffer_pure_ip 2>/dev/null)" != "0" ]; then
+		uci -q set openclash.config.enable_meta_sniffer_custom='1'
+		uci -q set openclash.config.enable_meta_sniffer_pure_ip='0'
+		oc_changed=1
+	fi
+
+	# 3. Sanitize @localnetwork (guarantee 240.0.0.0/4 & 255.255.255.255/32 for Wi-Fi DHCPv4 broadcast + proxy server /32 bypass)
+	local bypass_file="/etc/openclash/custom/openclash_custom_localnetwork_ipv4.list"
+	local bypass_tmp="${bypass_file}.tmp.$$"
+	{
+		cat <<'EOLN'
+0.0.0.0/8
+10.0.0.0/8
+100.64.0.0/10
+127.0.0.0/8
+169.254.0.0/16
+172.16.0.0/12
+192.168.0.0/16
+224.0.0.0/4
+240.0.0.0/4
+255.255.255.255/32
+EOLN
+		if [ -f "$bypass_file" ]; then
+			awk '/^[0-9]{1,3}(\.[0-9]{1,3}){3}(\/([0-9]|[12][0-9]|3[0-2]))?$/ { print $0 }' "$bypass_file" 2>/dev/null
+		fi
+		grep -hE '^[[:space:]]*server:[[:space:]]*' /etc/openclash/config/*.yaml /etc/openclash/*.yaml 2>/dev/null | \
+			sed -E 's/^[[:space:]]*server:[[:space:]]*["'\'']?([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)["'\'']?.*/\1/' | \
+			awk '/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/ { print $0 "/32" }'
+	} | awk 'NF && !seen[$0]++' > "$bypass_tmp" && mv "$bypass_tmp" "$bypass_file"
+
+	# 4. Captive-Portal & NTP Fake-IP Filter (eliminates iOS/macOS/Android/Windows "No Internet" false positives on Wi-Fi)
+	local fake_file="/etc/openclash/custom/openclash_custom_fake_filter.list"
+	local fake_tmp="${fake_file}.tmp.$$"
+	{
+		[ -f "$fake_file" ] && awk '{ print $0 }' "$fake_file" 2>/dev/null
+		cat <<'EOFF'
+captive.apple.com
++.captive.apple.com
+gsp-ssl.ls.apple.com
++.push.apple.com
+time.apple.com
+time.asia.apple.com
++.msftconnecttest.com
++.msftncsi.com
+connectivitycheck.gstatic.com
++.connectivitycheck.gstatic.com
+clients3.google.com
+connectivitycheck.platform.hicloud.com
+connect.rom.miui.com
+wifi.vivo.com.cn
+conn1.oppomobile.com
+conn2.oppomobile.com
++.lan
++.local
+localhost.ptlogin2.qq.com
+EOFF
+	} | awk '
+		/^#/ || NF == 0 { print; next }
+		!seen[$0]++ { print }
+	' > "$fake_tmp" && mv "$fake_tmp" "$fake_file"
+
+	# 5. Eliminate plain-UDP 8.8.8.8 / 1.1.1.1 GFW DNS poisoning & enable clean Domestic UDP + DoH DNS
+	local dns_batch
+	dns_batch="$(uci -q show openclash 2>/dev/null | awk -F'[.=]' '
+		$2 ~ /^@dns_servers\[[0-9]+\]$/ {
+			sec = $2
+			val = substr($0, index($0, "=") + 1)
+			gsub(/^'\''|'\''$/, "", val)
+			if ($3 == "type") t[sec] = val
+			else if ($3 == "ip") ip[sec] = val
+			else if ($3 == "group") g[sec] = val
+			else if ($3 == "enabled") en[sec] = val
+			secs[sec] = 1
+		}
+		END {
+			for (s in secs) {
+				if (t[s] == "udp" && ip[s] ~ /^(8\.8\.8\.8|8\.8\.4\.4|1\.1\.1\.1|1\.0\.0\.1|9\.9\.9\.9|149\.112\.112\.112|2001:4860:|2620:fe:|2606:4700:)/) {
+					if (en[s] != "0") printf "set openclash.%s.enabled='\''0'\''\n", s
+				} else if (ip[s] == "doh.pub/dns-query") {
+					if (en[s] != "0") printf "set openclash.%s.enabled='\''0'\''\n", s
+				} else if (t[s] == "udp" && (ip[s] == "223.5.5.5" || ip[s] == "119.29.29.29") && (g[s] == "default" || g[s] == "nameserver")) {
+					if (en[s] != "1") printf "set openclash.%s.enabled='\''1'\''\n", s
+				}
+			}
+		}
+	')"
+	if [ -n "$dns_batch" ]; then
+		printf '%s\n' "$dns_batch" | uci -q batch
+		oc_changed=1
+	fi
+
+	# 6. Enable proxy UDP support, 60s url-test health check, and Apple/CN direct + GeoIP CN fallback rules
+	if command -v ruby >/dev/null 2>&1; then
+		local rb_out
+		rb_out="$(ruby -ryaml -e '
+			changed_any = false
+			active_cfg = `uci -q get openclash.config.config_path 2>/dev/null`.strip
+			match_grp = nil
+			Dir.glob("/etc/openclash/config/*.y*ml").each do |f|
+				doc = YAML.load_file(f) rescue nil
+				next unless doc.is_a?(Hash)
+				c = false
+				(doc["proxies"] || []).each do |p|
+					next unless p.is_a?(Hash)
+					if !p.key?("udp") || p["udp"] == false
+						p["udp"] = true
+						c = true
+					end
+				end
+				(doc["proxy-groups"] || []).each do |g|
+					next unless g.is_a?(Hash)
+					if g["type"] == "url-test" && g["interval"].to_i > 60
+						g["interval"] = 60
+						c = true
+					end
+				end
+				if f == active_cfg || match_grp.nil?
+					(doc["rules"] || []).each do |r|
+						if r.to_s =~ /^MATCH,(.+)$/i
+							match_grp = $1.strip
+						end
+					end
+				end
+				if c
+					File.write(f + ".tmp", YAML.dump(doc))
+					File.rename(f + ".tmp", f)
+					changed_any = true
+				end
+			end
+			top_rules = {
+				"rules" => [
+					"DOMAIN,captive.apple.com,DIRECT",
+					"DOMAIN-SUFFIX,push.apple.com,DIRECT",
+					"DOMAIN-SUFFIX,icloud.com.cn,DIRECT",
+					"DOMAIN-SUFFIX,mzstatic.com,DIRECT",
+					"GEOSITE,apple-cn,DIRECT",
+					"GEOSITE,cn,DIRECT"
+				]
+			}
+			bot_list = []
+			bot_list << "GEOSITE,geolocation-!cn,#{match_grp}" if match_grp && !match_grp.empty?
+			bot_list << "GEOIP,CN,DIRECT"
+			bot_rules = { "rules" => bot_list }
+			top_yaml = YAML.dump(top_rules)
+			bot_yaml = YAML.dump(bot_rules)
+			r1 = "/etc/openclash/custom/openclash_custom_rules.list"
+			r2 = "/etc/openclash/custom/openclash_custom_rules_2.list"
+			if (!File.exist?(r1) || File.read(r1) != top_yaml)
+				File.write(r1, top_yaml)
+				changed_any = true
+			end
+			if (!File.exist?(r2) || File.read(r2) != bot_yaml)
+				File.write(r2, bot_yaml)
+				changed_any = true
+			end
+			puts "CHANGED" if changed_any
+		' 2>/dev/null || true)"
+		case "$rb_out" in *CHANGED*) oc_changed=1 ;; esac
+	fi
+
+	# Relocate heavy OpenClash rule_provider (~10MB) onto /data (mmcblk0p43) to keep 30MB /overlay <20% used
+	if grep -qs ' /data ' /proc/mounts 2>/dev/null; then
+		mkdir -p /data/openclash-rule_provider
+		if [ -d /etc/openclash/rule_provider ] && [ ! -L /etc/openclash/rule_provider ]; then
+			cp -a /etc/openclash/rule_provider/. /data/openclash-rule_provider/ 2>/dev/null || true
+			rm -rf /etc/openclash/rule_provider
+			ln -sfn /data/openclash-rule_provider /etc/openclash/rule_provider
+		elif [ ! -e /etc/openclash/rule_provider ]; then
+			ln -sfn /data/openclash-rule_provider /etc/openclash/rule_provider
+		fi
+	fi
+
+	local ockv ock ocv
+	for ockv in "enable_custom_dns:1" "enable_respect_rules:1" "ipv6_dns:0" "custom_fakeip_filter:1" "custom_localnetwork_ipv4_enable:1" "enable_custom_clash_rules:1" "enable_unified_delay:1" "log_level:warning"; do
+		ock="${ockv%%:*}"
+		ocv="${ockv#*:}"
+		if [ "$(uci -q get "openclash.config.$ock" 2>/dev/null)" != "$ocv" ]; then
+			uci -q set "openclash.config.$ock=$ocv"
+			oc_changed=1
+		fi
+	done
+
+	if [ "$oc_changed" -eq 1 ]; then
+		uci -q commit openclash
+		local oc_cfg_path oc_rt_yaml
+		oc_cfg_path="$(uci -q get openclash.config.config_path 2>/dev/null || true)"
+		if [ -n "$oc_cfg_path" ]; then
+			oc_rt_yaml="/etc/openclash/${oc_cfg_path##*/}"
+			rm -f /tmp/openclash.change "$oc_rt_yaml" 2>/dev/null || true
+		else
+			rm -f /tmp/openclash.change 2>/dev/null || true
+		fi
+		if [ "$(uci -q get openclash.config.enable 2>/dev/null)" = "1" ] && pidof clash clash_meta mihomo >/dev/null 2>&1; then
+			/etc/init.d/openclash restart </dev/null >/dev/null 2>&1 &
+		fi
+	fi
+}
+
+apply_turboacc() {
+	local hwnat fullcone tcp_cca net_qdisc smp_rps zram_en dns_cache mss_clamp fa_auto
+	config_load turboacc
+	config_get_bool hwnat config hwnat 1
+	config_get_bool fullcone config fullcone_nat 1
+	config_get tcp_cca config tcp_cca 'bbrplus'
+	config_get net_qdisc config net_qdisc 'fq'
+	config_get_bool smp_rps config smp_rps_boost 1
+	config_get_bool zram_en config zram_swap 1
+	config_get_bool dns_cache config dns_caching 1
+	config_get_bool mss_clamp config mss_clamp 1
+	config_get_bool fa_auto config filter_aaaa_auto 1
+
+	optimize_openclash_coexistence
+
+	local oc_on=0
+	if [ "$(uci -q get openclash.config.enable 2>/dev/null)" = "1" ] || \
+	   [ "$(uci -q get nikki.config.enabled 2>/dev/null)" = "1" ] || \
+	   [ "$(uci -q get passwall.@global[0].enabled 2>/dev/null)" = "1" ] || \
+	   { [ -n "$(uci -q get homeproxy.config.routing_mode 2>/dev/null)" ] && [ "$(uci -q get homeproxy.config.routing_mode 2>/dev/null)" != "nil" ] && pidof sing-box >/dev/null 2>&1; } || \
+	   pidof clash clash_meta mihomo >/dev/null 2>&1; then
+		oc_on=1
+	fi
+
+	# 1. UDP-only FullCone NAT1 + TCP Masquerade + masq_allow_invalid=1 (eliminates 5G/Clash ct state invalid packet drops)
+	local fw_changed=0 has_fc=0
+	if [ "$fullcone" -eq 1 ]; then
+		lsmod 2>/dev/null | grep -q '^nft_fullcone ' || modprobe nft_fullcone 2>/dev/null || true
+		lsmod 2>/dev/null | grep -q '^nft_fullcone ' && has_fc=1
+	fi
+
+	mkdir -p /usr/share/nftables.d/chain-pre/mangle_prerouting /usr/share/nftables.d/chain-pre/forward /usr/share/nftables.d/chain-pre/input /usr/share/nftables.d/chain-pre/srcnat_wan /usr/share/nftables.d/chain-pre/dstnat
+	cat > /usr/share/nftables.d/chain-pre/mangle_prerouting/05-air6-dhcp-bypass.nft <<'EODHCP'
+meta nfproto ipv4 udp sport { 67, 68 } udp dport { 67, 68 } accept comment "Air6 DHCPv4 TProxy immunity"
+ip daddr 255.255.255.255 accept comment "Air6 IPv4 limited broadcast immunity"
+EODHCP
+	cat > /usr/share/nftables.d/chain-pre/mangle_prerouting/06-air6-fakeip-quic.nft <<'EOQUICM'
+meta nfproto ipv4 ip daddr 198.18.0.0/16 meta l4proto udp udp dport 443 accept comment "Air6 bypass TProxy so forward rejects Fake-IP QUIC"
+EOQUICM
+	cat > /usr/share/nftables.d/chain-pre/forward/05-air6-fakeip-quic.nft <<'EOQUICF'
+meta nfproto ipv4 ip daddr 198.18.0.0/16 meta l4proto udp udp dport 443 reject with icmp type port-unreachable comment "Air6 Fake-IP QUIC instant TCP fallback"
+EOQUICF
+	cat > /usr/share/nftables.d/chain-pre/input/05-air6-fakeip-quic.nft <<'EOQUICI'
+meta nfproto ipv4 ip daddr 198.18.0.0/16 meta l4proto udp udp dport 443 reject with icmp type port-unreachable comment "Air6 Fake-IP QUIC instant TCP fallback"
+EOQUICI
+	cat > /usr/share/nftables.d/chain-pre/dstnat/05-air6-dhcp-bypass.nft <<'EODHCPD'
+meta nfproto ipv4 udp sport { 67, 68 } udp dport { 67, 68 } accept comment "Air6 DHCPv4 DNAT immunity"
+ip daddr 255.255.255.255 accept comment "Air6 IPv4 limited broadcast DNAT immunity"
+EODHCPD
+	if [ "$has_fc" -eq 1 ]; then
+		printf 'meta nfproto ipv4 meta l4proto udp fullcone comment "Air6 UDP-only FullCone NAT1"\n' > /usr/share/nftables.d/chain-pre/srcnat_wan/10-air6-udp-fullcone.nft
+		printf 'iifname "ccmni*" meta nfproto ipv4 meta l4proto udp fullcone comment "Air6 UDP-only FullCone NAT1"\n' > /usr/share/nftables.d/chain-pre/dstnat/10-air6-udp-fullcone.nft
+	else
+		rm -f /usr/share/nftables.d/chain-pre/srcnat_wan/10-air6-udp-fullcone.nft /usr/share/nftables.d/chain-pre/dstnat/10-air6-udp-fullcone.nft
+	fi
+
+	for fk in "flow_offloading:0" "flow_offloading_hw:0" "fullcone:0" "fullcone6:0" "drop_invalid:0"; do
+		local k="${fk%%:*}" v="${fk#*:}"
+		if [ "$(uci -q get firewall.@defaults[0].$k 2>/dev/null)" != "$v" ]; then
+			uci -q set "firewall.@defaults[0].$k=$v"
+			fw_changed=1
+		fi
+	done
+	if [ "$(uci -q get firewall.@zone[1].masq_allow_invalid 2>/dev/null)" != "1" ]; then
+		uci -q set firewall.@zone[1].masq_allow_invalid='1'
+		fw_changed=1
+	fi
+
+	# 2. Permanent fw4 MSS 1360 drop-in
+	mkdir -p /usr/share/nftables.d/chain-pre/mangle_forward /usr/share/nftables.d/chain-pre/mangle_postrouting
+	if [ "$mss_clamp" -eq 1 ]; then
+		printf 'tcp flags & (syn | rst) == syn tcp option maxseg size set 1360 comment "Air6 5G GTP/Clash bidirectional MSS clamp"\n' > /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft
+		printf 'oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp"\n' > /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
+	else
+		rm -f /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
+	fi
+
+	if [ "$fw_changed" -eq 1 ]; then
+		uci -q commit firewall
+	fi
+	/etc/init.d/firewall reload >/dev/null 2>&1 || fw4 reload >/dev/null 2>&1 || true
+
+	# 3. MediaTek MT6990 MEDHW Hardware Engine (hwnat.ko required on 6.18 for 5G DL DMA)
+	if [ "$hwnat" -eq 1 ] || [ -d /sys/class/net/ccmni1 ] || [ -d /sys/class/net/ccmni2 ]; then
+		lsmod 2>/dev/null | grep -q -E '^(hwnat|hw_nat) ' || modprobe hwnat 2>/dev/null || modprobe hw_nat 2>/dev/null || true
+	fi
+
+	# 4. Packet Scheduler (FQ / CAKE / FQ_CoDel) + TCP Congestion Control (BBRplus / BBR / CUBIC)
+	case "$net_qdisc" in
+		cake)
+			lsmod 2>/dev/null | grep -q '^sch_cake ' || modprobe sch_cake 2>/dev/null || true
+			sysctl -w net.core.default_qdisc=cake >/dev/null 2>&1 || sysctl -w net.core.default_qdisc=fq >/dev/null 2>&1 || true
+			;;
+		fq)
+			lsmod 2>/dev/null | grep -q '^sch_fq ' || modprobe sch_fq 2>/dev/null || true
+			sysctl -w net.core.default_qdisc=fq >/dev/null 2>&1 || sysctl -w net.core.default_qdisc=fq_codel >/dev/null 2>&1 || true
+			;;
+		*)
+			sysctl -w net.core.default_qdisc=fq_codel >/dev/null 2>&1 || true
+			;;
+	esac
+
+	case "$tcp_cca" in
+		bbrplus)
+			lsmod 2>/dev/null | grep -q '^tcp_bbrplus ' || modprobe tcp_bbrplus 2>/dev/null || true
+			if grep -qw bbrplus /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+				sysctl -w net.ipv4.tcp_congestion_control=bbrplus >/dev/null 2>&1 || true
+			else
+				lsmod 2>/dev/null | grep -q '^tcp_bbr ' || modprobe tcp_bbr 2>/dev/null || true
+				sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null 2>&1 || true
+			fi
+			;;
+		bbr)
+			lsmod 2>/dev/null | grep -q '^tcp_bbr ' || modprobe tcp_bbr 2>/dev/null || true
+			sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null 2>&1 || true
+			;;
+		*)
+			sysctl -w net.ipv4.tcp_congestion_control=cubic >/dev/null 2>&1 || true
+			;;
+	esac
+
+	local cur_qd cur_cc
+	cur_qd="$(sysctl -n net.core.default_qdisc 2>/dev/null || echo fq)"
+	cur_cc="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo bbrplus)"
+	mkdir -p /etc/sysctl.d
+	cat > /etc/sysctl.d/99-qwrt-turboacc.conf 2>/dev/null <<EOF || true
+# QWRT TurboACC Active Acceleration (MediaTek T830 5G SA + MT7990 Wi-Fi 7 MLO + Clash Tuned)
+net.core.default_qdisc=$cur_qd
+net.ipv4.tcp_congestion_control=$cur_cc
+net.core.rmem_max=16777216
+net.core.wmem_max=16777216
+net.core.rmem_default=262144
+net.core.wmem_default=262144
+net.ipv4.tcp_rmem=65536 1048576 16777216
+net.ipv4.tcp_wmem=65536 1048576 16777216
+net.ipv4.tcp_limit_output_bytes=1048576
+net.ipv4.ipfrag_high_thresh=20971520
+net.ipv4.udp_rmem_min=16384
+net.ipv4.udp_wmem_min=16384
+net.ipv4.tcp_mtu_probing=1
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_window_scaling=1
+net.core.rps_sock_flow_entries=32768
+net.core.netdev_max_backlog=16384
+net.core.netdev_budget=600
+net.core.netdev_budget_usecs=8000
+net.core.somaxconn=4096
+net.netfilter.nf_conntrack_max=131072
+net.netfilter.nf_conntrack_tcp_be_liberal=1
+net.netfilter.nf_conntrack_tcp_ignore_invalid_rst=1
+net.netfilter.nf_conntrack_tcp_max_retrans=10
+net.netfilter.nf_conntrack_udp_timeout=60
+net.netfilter.nf_conntrack_udp_timeout_stream=180
+net.ipv4.tcp_slow_start_after_idle=0
+net.ipv4.ip_forward_use_pmtu=1
+net.ipv4.conf.all.accept_redirects=0
+net.ipv4.conf.default.accept_redirects=0
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.default.send_redirects=0
+net.ipv6.conf.all.accept_redirects=0
+net.ipv6.conf.default.accept_redirects=0
+vm.min_free_kbytes=32768
+net.ipv6.conf.ccmni0.accept_ra=2
+net.ipv6.conf.ccmni1.accept_ra=2
+net.ipv6.conf.ccmni2.accept_ra=2
+net.ipv6.conf.ccmni3.accept_ra=2
+net.ipv6.conf.ccmni4.accept_ra=2
+net.ipv6.conf.ccmni5.accept_ra=2
+net.ipv6.conf.ccmni6.accept_ra=2
+net.ipv6.conf.ccmni7.accept_ra=2
+EOF
+
+	[ "$smp_rps" -eq 1 ] && balance_t830_irqs_and_rps
+	setup_zram_swap "$zram_en"
+
+	# Retire redundant/flash-wearing daemons (emdlogger1 85MB VSZ, per-packet nft-qos monitor, NAND ubihealthd)
+	local bsvc
+	for bsvc in mdlogger nft-qos ubihealthd packet_steering; do
+		if [ -x "/etc/init.d/$bsvc" ]; then
+			/etc/init.d/"$bsvc" stop >/dev/null 2>&1 || true
+			/etc/init.d/"$bsvc" disable >/dev/null 2>&1 || true
+		fi
+	done
+	nft delete table inet nft-qos-monitor 2>/dev/null || true
+	nft delete table inet nft-qos-dynamic 2>/dev/null || true
+	rm -rf /root/air6-bootlogs 2>/dev/null || true
+	if [ -x /etc/init.d/air6-netwatch ]; then
+		/etc/init.d/air6-netwatch enable >/dev/null 2>&1 || true
+		/etc/init.d/air6-netwatch start >/dev/null 2>&1 || true
+	fi
+
+	# Ensure /mnt/usb Samba isolation, uhttpd DNS-rebinding shield, and ttyd WebSocket origin check
+	mkdir -p /mnt/usb && chmod 755 /mnt/usb
+	if [ -f /etc/config/samba4 ] && [ "$(uci -q get samba4.@sambashare[0].path 2>/dev/null)" = "/mnt" ]; then
+		uci -q set samba4.@sambashare[0].path='/mnt/usb'
+		uci -q set samba4.@samba[0].interface='lan'
+		uci -q commit samba4
+		/etc/init.d/samba4 reload >/dev/null 2>&1 || true
+	fi
+	if [ -f /etc/config/uhttpd ] && [ "$(uci -q get uhttpd.main.rfc1918_filter 2>/dev/null)" = "0" ]; then
+		uci -q set uhttpd.main.rfc1918_filter='1'
+		uci -q commit uhttpd
+		/etc/init.d/uhttpd reload >/dev/null 2>&1 || true
+	fi
+	if [ -f /etc/config/ttyd ] && [ "$(uci -q get ttyd.@ttyd[0].check_origin 2>/dev/null)" != "1" ]; then
+		uci -q set ttyd.@ttyd[0].check_origin='1'
+		uci -q commit ttyd
+		/etc/init.d/ttyd reload >/dev/null 2>&1 || true
+	fi
+
+	# Always guarantee fast IPv4 upstream DNS in resolv.conf.auto
+	mkdir -p /tmp/resolv.conf.d
+	touch /tmp/resolv.conf.d/resolv.conf.auto
+	if ! grep -qE '^nameserver (223\.5\.5\.5|119\.29\.29\.29)' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null; then
+		printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\n' >> /tmp/resolv.conf.d/resolv.conf.auto
+	fi
+
+	local dns_changed=0 want_cs="150" want_ttl="0" want_fa="0"
+	for dkv in "noping:1" "authoritative:1"; do
+		local dk="${dkv%%:*}" dv="${dkv#*:}"
+		if [ "$(uci -q get dhcp.@dnsmasq[0].$dk 2>/dev/null)" != "$dv" ]; then
+			uci -q set "dhcp.@dnsmasq[0].$dk=$dv"
+			dns_changed=1
+		fi
+	done
+	if [ "$oc_on" -eq 0 ]; then
+		if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] && \
+		   uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#'; then
+			uci -q delete dhcp.@dnsmasq[0].server
+			uci -q set dhcp.@dnsmasq[0].noresolv='0'
+			dns_changed=1
+		fi
+		if [ "$dns_cache" -eq 1 ]; then
+			want_cs="4096"
+			want_ttl="60"
+		fi
+		if [ "$fa_auto" -eq 1 ] && [ "$(uci -q get dhcp.lan.ra 2>/dev/null)" = "disabled" ]; then
+			want_fa="1"
+		fi
+		for kv in "cachesize:$want_cs" "min_cache_ttl:$want_ttl" "rebind_protection:0" "nonegcache:1" "filter_aaaa:$want_fa"; do
+			local k="${kv%%:*}" v="${kv#*:}"
+			if [ "$(uci -q get dhcp.@dnsmasq[0].$k 2>/dev/null)" != "$v" ]; then
+				uci -q set "dhcp.@dnsmasq[0].$k=$v"
+				dns_changed=1
+			fi
+		done
+	fi
+	if [ "$dns_changed" -eq 1 ]; then
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+	fi
+}
+
+start() { apply_turboacc; }
+reload() { apply_turboacc; }
+restart() { apply_turboacc; }
+stop() { return 0; }

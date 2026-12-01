@@ -1,0 +1,53 @@
+#!/bin/sh
+# QWRT High-Speed USB 3.0 NAS Hotplug Auto-Mounter (NTFS3 / exFAT / ext4 / FAT32)
+
+dev="$DEVICENAME"
+case "$dev" in
+	sd[a-z]|sd[a-z][0-9]*|nvme[0-9]n[0-9]p[0-9]*) ;;
+	*) exit 0 ;;
+esac
+
+# Skip whole-disk device (e.g. sda) if partitioned children (sda1) exist
+if [ -d "/sys/class/block/$dev" ] && ls "/sys/class/block/$dev/${dev}"[0-9]* >/dev/null 2>&1; then
+	exit 0
+fi
+
+MNT_PT="/mnt/usb/$dev"
+
+case "$ACTION" in
+	add)
+		[ -b "/dev/$dev" ] || exit 0
+		grep -qs " $MNT_PT " /proc/mounts && exit 0
+		mkdir -p /mnt/usb "$MNT_PT"
+		chmod 755 /mnt/usb
+		chmod 777 "$MNT_PT"
+		fstype="$(/usr/sbin/blkid -s TYPE -o value "/dev/$dev" 2>/dev/null || true)"
+		mounted=0
+		case "$fstype" in
+			ntfs)
+				modprobe nls_utf8 2>/dev/null || true
+				modprobe ntfs3 2>/dev/null || true
+				mount -t ntfs3 -o iocharset=utf8,noatime,umask=0000,rw "/dev/$dev" "$MNT_PT" 2>/dev/null && mounted=1
+				;;
+			exfat)
+				modprobe nls_utf8 2>/dev/null || true
+				modprobe exfat 2>/dev/null || true
+				mount -t exfat -o iocharset=utf8,noatime,umask=0000,rw "/dev/$dev" "$MNT_PT" 2>/dev/null && mounted=1
+				;;
+			vfat|fat|msdos)
+				modprobe nls_utf8 2>/dev/null || true
+				mount -t vfat -o iocharset=utf8,shortname=mixed,noatime,umask=0000,rw "/dev/$dev" "$MNT_PT" 2>/dev/null && mounted=1
+				;;
+			ext2|ext3|ext4)
+				mount -t "$fstype" -o noatime,rw "/dev/$dev" "$MNT_PT" 2>/dev/null && mounted=1
+				;;
+		esac
+		if [ "$mounted" -eq 0 ]; then
+			mount -o noatime,rw "/dev/$dev" "$MNT_PT" 2>/dev/null || rmdir "$MNT_PT" 2>/dev/null || true
+		fi
+		;;
+	remove)
+		umount "$MNT_PT" 2>/dev/null || umount -l "$MNT_PT" 2>/dev/null || true
+		rmdir "$MNT_PT" 2>/dev/null || true
+		;;
+esac

@@ -1,0 +1,70 @@
+'use strict';
+import { readfile, popen, access } from 'fs';
+
+function run_ota(args) {
+	let cmd = ['/usr/libexec/air6-ota-update', ...args];
+	// Use safe single-quote escaping for shell-free execution via popen
+	let q = map(cmd, a => "'" + replace('' + (a ?? ''), "'", "'\\''") + "'");
+	let p = popen(join(' ', q) + ' 2>/dev/null', 'r');
+	if (!p)
+		return { ok: false, error: 'Failed to execute OTA helper' };
+	let out = p.read('all') ?? '';
+	p.close();
+	try {
+		return json(out);
+	} catch (e) {
+		return { ok: false, error: trim(out) || 'Invalid OTA helper response' };
+	}
+}
+
+function valid_url(u) {
+	if (!u || length(u) == 0)
+		return true;
+	if (length(u) > 512)
+		return false;
+	return match(u, /^https?:\/\/[A-Za-z0-9._~:\/?#\[\]@!$&()*+,;=%-]+$/) != null;
+}
+
+return {
+	'luci.air6firmware': {
+		status: {
+			call: function() {
+				return run_ota(['status']);
+			}
+		},
+		check: {
+			args: { manifest_url: '' },
+			call: function(req) {
+				let url = trim(req.args?.manifest_url ?? '');
+				if (!valid_url(url))
+					return { ok: false, error: 'Invalid manifest URL' };
+				return url ? run_ota(['check', url]) : run_ota(['check']);
+			}
+		},
+		upgrade: {
+			args: { manifest_url: '', keep_config: true, force: false },
+			call: function(req) {
+				let url = trim(req.args?.manifest_url ?? '');
+				if (!valid_url(url))
+					return { ok: false, error: 'Invalid manifest URL' };
+				let kc = (req.args?.keep_config === false) ? '0' : '1';
+				let fc = (req.args?.force === true) ? '1' : '0';
+				let args = ['upgrade', '--keep-config', kc, '--force', fc];
+				if (url) {
+					push(args, '--url', url);
+				}
+				return run_ota(args);
+			}
+		},
+		confirm: {
+			call: function() {
+				return run_ota(['confirm']);
+			}
+		},
+		rollback: {
+			call: function() {
+				return run_ota(['rollback']);
+			}
+		}
+	}
+};

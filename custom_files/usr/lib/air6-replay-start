@@ -1,0 +1,22 @@
+#!/bin/sh
+set -u
+rm -f /var/run/air6-replay.ready /var/run/air6-replay.completed
+for _w in $(seq 1 15); do
+	[ -e /tmp/air6-storage.ready ] && break
+	sleep 1
+done
+[ -e /tmp/air6-storage.ready ] || exit 1
+boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+/bin/sh /usr/lib/air6-nr/start.sh
+nr=$?
+if [ "$(uci -q get network.wan.disabled 2>/dev/null)" != "1" ] && ! ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then
+	ifup wan >/dev/null 2>&1 || true
+fi
+wan=0
+printf '{"boot_id":"%s","nr_exit":%s,"wan_start_exit":%s}\n' "$boot" "$nr" "$wan" >/var/run/air6-replay.status.json
+printf '%s\n' "$boot" >/var/run/air6-replay.completed
+if [ "$nr" -eq 0 ] || ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then
+	printf '%s\n' "$boot" >/var/run/air6-replay.ready
+fi
+logger -t air6-replay "QWRT 5G replay finished nr=$nr"
+exit 0

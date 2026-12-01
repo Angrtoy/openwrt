@@ -1,0 +1,1 @@
+meta nfproto ipv4 ip daddr 198.18.0.0/16 meta l4proto udp udp dport 443 accept comment "Air6 bypass TProxy so forward rejects Fake-IP QUIC"

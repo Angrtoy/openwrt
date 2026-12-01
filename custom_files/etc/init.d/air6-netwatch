@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Autonomous 5G SA WAN, SIM Hot-Plug, DNS & MT7990 MLO Guard
+START=97
+STOP=12
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /bin/sh /usr/sbin/air6-netwatch
+	procd_set_param respawn 3600 10 0
+	procd_close_instance
+}

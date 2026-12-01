@@ -1,0 +1,74 @@
+#!/bin/sh
+# MediaTek T830 (MT6990) + MT7990 Wi-Fi 7 MLO + MT7531 DSA Netdevice Hotplug Optimizer
+[ "$ACTION" = "add" ] || [ "$ACTION" = "register" ] || exit 0
+[ -n "$INTERFACE" ] || exit 0
+
+dev_path="/sys/class/net/$INTERFACE"
+[ -d "$dev_path" ] || exit 0
+
+# Disable Linux 6.x GRO_FRAGLIST (rx-gro-list) to prevent L3 ccmni* forwarding stalls & Clash burst drops
+ethtool -K "$INTERFACE" rx-gro-list off 2>/dev/null || true
+
+case "$INTERFACE" in
+	ccmni*)
+		echo 2500 > "$dev_path/tx_queue_len" 2>/dev/null || true
+		for q in "$dev_path"/queues/rx-*; do
+			[ -d "$q" ] || continue
+			echo 6 > "$q/rps_cpus" 2>/dev/null || true
+			echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+		done
+		;;
+	air6-mld*|phy*|ap-mld*|wlan*|ra*)
+		echo 2000 > "$dev_path/tx_queue_len" 2>/dev/null || true
+		[ -w "$dev_path/threaded" ] && echo 1 > "$dev_path/threaded" 2>/dev/null || true
+		[ -w "$dev_path/brport/multicast_to_unicast" ] && echo 0 > "$dev_path/brport/multicast_to_unicast" 2>/dev/null || true
+		[ -w "$dev_path/brport/hairpin_mode" ] && echo 0 > "$dev_path/brport/hairpin_mode" 2>/dev/null || true
+		[ -w /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf ] && echo 0 > /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf 2>/dev/null || true
+		[ -w /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf 2>/dev/null || true
+		(
+			for _w in 1 3; do
+				sleep "$_w"
+				[ -w "$dev_path/brport/multicast_to_unicast" ] && echo 0 > "$dev_path/brport/multicast_to_unicast" 2>/dev/null || true
+				[ -w "$dev_path/brport/hairpin_mode" ] && echo 0 > "$dev_path/brport/hairpin_mode" 2>/dev/null || true
+			done
+			if command -v taskset >/dev/null 2>&1; then
+				_pidx=0
+				for _kp in /proc/[0-9]*; do
+					[ -r "$_kp/comm" ] || continue
+					read -r _kc < "$_kp/comm" 2>/dev/null || continue
+					case "$_kc" in
+						napi/phy0*)
+							if [ $((_pidx % 2)) -eq 0 ]; then taskset -pc 2 "${_kp##*/}" >/dev/null 2>&1 || true; else taskset -pc 1,2 "${_kp##*/}" >/dev/null 2>&1 || true; fi
+							_pidx=$((_pidx + 1))
+							;;
+						mt76-tx*)
+							taskset -pc 2 "${_kp##*/}" >/dev/null 2>&1 || true
+							;;
+					esac
+				done
+			fi
+		) </dev/null >/dev/null 2>&1 &
+		for q in "$dev_path"/queues/rx-*; do
+			[ -d "$q" ] || continue
+			echo 6 > "$q/rps_cpus" 2>/dev/null || true
+			echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+		done
+		for q in "$dev_path"/queues/tx-*; do
+			[ -d "$q" ] || continue
+			echo f > "$q/xps_cpus" 2>/dev/null || true
+		done
+		;;
+	eth0|lan1|lan2|br-lan|usb0)
+		[ "$INTERFACE" != "br-lan" ] && echo 2000 > "$dev_path/tx_queue_len" 2>/dev/null || true
+		for q in "$dev_path"/queues/rx-*; do
+			[ -d "$q" ] || continue
+			echo f > "$q/rps_cpus" 2>/dev/null || true
+			echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+		done
+		for q in "$dev_path"/queues/tx-*; do
+			[ -d "$q" ] || continue
+			echo f > "$q/xps_cpus" 2>/dev/null || true
+		done
+		;;
+esac
+exit 0

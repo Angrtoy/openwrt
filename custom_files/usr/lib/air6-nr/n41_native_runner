@@ -1,0 +1,3 @@
+#!/bin/sh
+export LD_LIBRARY_PATH=/usr/lib/air6-vendor
+exec /usr/lib/air6-nr/n41_native_runner.elf "$@"

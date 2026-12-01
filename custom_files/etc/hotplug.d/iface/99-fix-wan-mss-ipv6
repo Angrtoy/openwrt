@@ -1,0 +1,131 @@
+#!/bin/sh
+# QWRT 6.18.65 5G Cellular WAN + LAN/Router Clash Coexistence Guard:
+# 1. Ensure permanent fw4 nftables MSS 1360 drop-ins & runtime rules are active
+if nft list chain inet fw4 mangle_forward >/dev/null 2>&1; then
+	if ! nft list chain inet fw4 mangle_forward | grep -q "maxseg size set 1360"; then
+		nft insert rule inet fw4 mangle_forward tcp flags '&' '(' syn '|' rst ')' == syn tcp option maxseg size set 1360 2>/dev/null || true
+	fi
+fi
+if nft list chain inet fw4 mangle_postrouting >/dev/null 2>&1; then
+	if ! nft list chain inet fw4 mangle_postrouting | grep -q "maxseg size set 1360"; then
+		nft insert rule inet fw4 mangle_postrouting oifname "ccmni*" tcp flags '&' '(' syn '|' rst ')' == syn tcp option maxseg size set 1360 2>/dev/null || true
+	fi
+fi
+
+# 1b. Instant TCP RST / ICMPv6 reject for unrouted cellular NAT64 64:ff9b::/96 when 464xlat is not active
+#     (prevents iOS/Android switching from cellular onto Wi-Fi from hanging 30-60s in SYN_SENT)
+if nft list chain inet fw4 forward_lan >/dev/null 2>&1; then
+	if ! ip link show 464-clatd >/dev/null 2>&1; then
+		if ! nft list chain inet fw4 forward_lan | grep -q "64:ff9b::/96"; then
+			nft insert rule inet fw4 forward_lan ip6 daddr 64:ff9b::/96 jump handle_reject 2>/dev/null || true
+		fi
+	fi
+fi
+
+# 2. Ensure MT6990 MEDHW hwnat.ko is loaded for 5G ccmni* downlink DMA & liberal conntrack is active
+lsmod 2>/dev/null | grep -q '^hwnat ' || modprobe hwnat 2>/dev/null || true
+sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=1 >/dev/null 2>&1 || true
+sysctl -w net.netfilter.nf_conntrack_tcp_ignore_invalid_rst=1 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.tcp_limit_output_bytes=1048576 >/dev/null 2>&1 || true
+
+# 3. Disable broken Linux 6.x rx-gro-list & pin RPS (CPU1+CPU2) on ccmni* queues
+for netpath in /sys/class/net/*; do
+	[ -e "$netpath" ] || continue
+	dev="${netpath##*/}"
+	ethtool -K "$dev" rx-gro-list off 2>/dev/null || true
+	case "$dev" in
+		ccmni*)
+			echo 2500 > "$netpath/tx_queue_len" 2>/dev/null || true
+			for q in "$netpath"/queues/rx-*; do
+				[ -d "$q" ] || continue
+				echo 6 > "$q/rps_cpus" 2>/dev/null || true
+				echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
+			done
+			;;
+		air6-mld*|ap-mld*|phy*-ap*|wlan*|ra*)
+			[ -w "$netpath/brport/multicast_to_unicast" ] && echo 0 > "$netpath/brport/multicast_to_unicast" 2>/dev/null || true
+			[ -w "$netpath/brport/hairpin_mode" ] && echo 0 > "$netpath/brport/hairpin_mode" 2>/dev/null || true
+			;;
+	esac
+done
+
+# 4. Remove conflicting dead link-local IPv6 default route ONLY on idle/IMS ccmni* bearers (never on active WAN!)
+WAN_L3="$(ubus call network.interface.wan status 2>/dev/null | sed -n 's/.*"l3_device":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+for _im_dev in ccmni0 ccmni1 ccmni2 ccmni3; do
+	[ -n "$WAN_L3" ] && [ "$_im_dev" = "$WAN_L3" ] && continue
+	ip -6 route del default via fe80::1 dev "$_im_dev" 2>/dev/null || true
+done
+
+# 5. Guarantee fast IPv4 upstream DNS & strip unreachable IPv6 DNS when LAN IPv6 is disabled
+RESOLV_AUTO="/tmp/resolv.conf.d/resolv.conf.auto"
+mkdir -p /tmp/resolv.conf.d
+touch "$RESOLV_AUTO"
+dns_changed=0
+if [ "$(uci -q get network.lan.ipv6 2>/dev/null)" = "0" ] && \
+   grep -qE "^nameserver [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+" "$RESOLV_AUTO" 2>/dev/null && \
+   grep -qE "^nameserver [0-9a-fA-F:]+:" "$RESOLV_AUTO" 2>/dev/null; then
+	sed -i "/^nameserver [0-9a-fA-F:]*:/d" "$RESOLV_AUTO" 2>/dev/null || true
+	dns_changed=1
+fi
+if ! grep -qE "^nameserver (223\.5\.5\.5|119\.29\.29\.29)" "$RESOLV_AUTO" 2>/dev/null; then
+	printf "nameserver 223.5.5.5\nnameserver 119.29.29.29\n" >> "$RESOLV_AUTO"
+	dns_changed=1
+fi
+[ "$dns_changed" -eq 1 ] && killall -HUP dnsmasq 2>/dev/null || true
+
+# 6. Heal stranded dead 127.0.0.1#port DNS if OpenClash/Nikki/PassWall are disabled
+if [ "$(uci -q get openclash.config.enable 2>/dev/null)" != "1" ] && \
+   [ "$(uci -q get nikki.config.enabled 2>/dev/null)" != "1" ] && \
+   [ "$(uci -q get passwall.@global[0].enabled 2>/dev/null)" != "1" ] && \
+   ! pidof clash clash_meta mihomo sing-box >/dev/null 2>&1; then
+	if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] && \
+	   uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#'; then
+		uci -q delete dhcp.@dnsmasq[0].server
+		uci -q set dhcp.@dnsmasq[0].noresolv='0'
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+	fi
+fi
+
+# 7. Guard dnsmasq against ql_lan_config.sh / netifd SIGTERM race on WAN events
+if [ "$INTERFACE" = "wan" ] || [ "$dns_changed" -eq 1 ]; then
+	(
+		trap '' TERM HUP
+		sleep 5
+		if ! pidof dnsmasq >/dev/null 2>&1 || ! netstat -lnu 2>/dev/null | grep -Eq ':53[[:space:]]'; then
+			rm -f /var/etc/dnsmasq.conf.cfg*.* 2>/dev/null || true
+			/etc/init.d/dnsmasq start >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+			logger -t air6-hotplug "DNS/DHCP guard: restarted dnsmasq after WAN event ($ACTION/$INTERFACE)"
+		fi
+	) </dev/null >/dev/null 2>&1 &
+fi
+
+# 8. Fast WAN session rotation convergence: flush dead NAT conntrack & stale proxy sockets on cellular IP change
+if [ "$INTERFACE" = "wan" ] && { [ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ]; }; then
+	wan_dev="${DEVICE:-$WAN_L3}"
+	if [ -n "$wan_dev" ]; then
+		wan_ip4="$(ip -4 -o addr show dev "$wan_dev" 2>/dev/null | awk '{print $4}' | head -n 1)"
+		wan_ip6="$(ip -6 -o addr show dev "$wan_dev" scope global 2>/dev/null | awk '{print $4}' | head -n 1)"
+		if [ -n "$wan_ip4" ] || [ -n "$wan_ip6" ]; then
+			cur_sig="${wan_dev}|${wan_ip4}|${wan_ip6}"
+			prev_sig="$(cat /tmp/.air6_last_wan_sig 2>/dev/null || true)"
+			if [ "$cur_sig" != "$prev_sig" ]; then
+				printf '%s\n' "$cur_sig" > /tmp/.air6_last_wan_sig
+				if [ -n "$prev_sig" ]; then
+					old_dev="${prev_sig%%|*}"
+					rest_sig="${prev_sig#*|}"
+					old_ip4="${rest_sig%%|*}"
+					old_ip6="${rest_sig#*|}"
+					if [ -n "$old_dev" ] && [ "$old_dev" != "$wan_dev" ] && [ "$old_dev" != "ccmni0" ]; then
+						ip -4 addr flush dev "$old_dev" 2>/dev/null || true
+					fi
+					if command -v conntrack >/dev/null 2>&1; then
+						[ -n "$old_ip4" ] && conntrack -D -q "${old_ip4%/*}" >/dev/null 2>&1 || true
+						[ -n "$old_ip6" ] && [ "$old_ip6" != "$wan_ip6" ] && conntrack -D -s "${old_ip6%/*}" >/dev/null 2>&1 || true
+					fi
+					logger -t air6-hotplug "WAN session rotated ($prev_sig -> $cur_sig): flushed stale NAT conntrack"
+				fi
+			fi
+		fi
+	fi
+fi
