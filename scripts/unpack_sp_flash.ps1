@@ -89,7 +89,7 @@ $Images = @(
     @{ Dst = "tee.img";           Src = "images\tee.img.gz";               Size = 1048576;   Sha = "c32c04c509bb5f601f1ec35006fb848dcbc42d821d994938baaf722dbb4eb0b2"; Pad4K = $false },
     @{ Dst = "boot_a.img";        Src = "images\boot_a.img.gz";            Size = 33554432;  Sha = "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0"; Pad4K = $false },
     @{ Dst = "boot_b.img";        Src = "images\boot_b.img.gz";            Size = 33554432;  Sha = "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf"; Pad4K = $false },
-    @{ Dst = "rootfs.img";        Src = "images\rootfs.img.gz";            Size = 88080384;  Sha = "e07bc8690c8358ff1ec8aadafbb0794a57d40f339eafe2b60ee260b129808178"; Pad4K = $false },
+    @{ Dst = "rootfs.img";        Src = "images\rootfs.img.gz";            Size = 88080384;  Sha = "6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6"; Pad4K = $false },
     @{ Dst = "qraw.img";          Src = "images\qraw.img.gz";              Size = 3145728;   Sha = "bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239"; Pad4K = $false },
     @{ Dst = "userdata_init.img"; Src = "tools\spft\userdata_init.img.gz"; Size = 16777216;  Sha = "378348087a4325f837a042520da18f464ea4720ac0fc4d95b43412ff78a751b4"; Pad4K = $false }
 )

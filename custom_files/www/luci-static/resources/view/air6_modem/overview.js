@@ -221,7 +221,22 @@ return view.extend({
 		var lastData  = initial || {};
 
 		var initialModem = (initial && initial.modem) ? initial.modem : {};
-		var apnInput  = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:240px;', 'placeholder': _('Leave blank for auto (cmnet/3gnet/ctnet/cbnet)'), 'value': (initialModem.apn && initialModem.apn !== '自动匹配') ? initialModem.apn : '' });
+		var apnInput  = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:220px;', 'placeholder': _('Leave blank for auto (cmnet/3gnet/ctnet/cbnet)'), 'value': (initialModem.apn && initialModem.apn !== '自动匹配') ? initialModem.apn : '' });
+		var initPdp   = String(initialModem.pdpType || 'IPV4V6').toUpperCase();
+		var pdpSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:128px;margin-left:6px;' }, [
+			E('option', { 'value': 'IPV4V6', 'selected': (initPdp !== 'IP' && initPdp !== 'IPV6') ? '' : null }, 'IPv4/IPv6'),
+			E('option', { 'value': 'IP',     'selected': initPdp === 'IP'   ? '' : null }, 'IPv4'),
+			E('option', { 'value': 'IPV6',   'selected': initPdp === 'IPV6' ? '' : null }, 'IPv6')
+		]);
+		var apnUserInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:170px;', 'placeholder': _('Username (optional)'), 'value': initialModem.apnUser || '' });
+		var apnPassInput = E('input', { 'class': 'cbi-input-password', 'type': 'password', 'style': 'width:155px;margin-left:6px;', 'placeholder': initialModem.apnHasPassword ? _('Blank = keep current') : _('Password (optional)') });
+		var initAuth = String(initialModem.apnAuth != null ? initialModem.apnAuth : 0);
+		var apnAuthSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:140px;margin-left:6px;' }, [
+			E('option', { 'value': '0', 'selected': (initAuth !== '1' && initAuth !== '2' && initAuth !== '3') ? '' : null }, _('None')),
+			E('option', { 'value': '1', 'selected': initAuth === '1' ? '' : null }, 'PAP'),
+			E('option', { 'value': '2', 'selected': initAuth === '2' ? '' : null }, 'CHAP'),
+			E('option', { 'value': '3', 'selected': initAuth === '3' ? '' : null }, 'PAP / CHAP')
+		]);
 		var ratSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:260px;' }, [
 			E('option', { 'value': '21', 'selected': (initialModem.ratCode == 21 || !initialModem.ratCode) ? '' : null }, _('5G SA/NSA + 4G Auto (Recommended)')),
 			E('option', { 'value': '19', 'selected': initialModem.ratCode == 19 ? '' : null }, _('5G NR Standalone Only (NR Only)')),
@@ -541,13 +556,32 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Access Point Name (blank = auto)')),
-				E('div', { 'class': 'cbi-value-field' }, [
-					apnInput, ' ',
+				E('div', { 'class': 'cbi-value-field', 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;' }, [
+					apnInput, pdpSelect
+				])
+			]),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('APN Authentication (PAP / CHAP)')),
+				E('div', { 'class': 'cbi-value-field', 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;' }, [
+					apnUserInput, apnPassInput, apnAuthSelect,
 					E('button', {
 						'class': 'btn cbi-button cbi-button-save',
 						'style': 'margin-left:8px;',
 						'click': ui.createHandlerFn(this, function() {
-							return postApi({ action: 'set_mobile', subAction: 'apn', apn: apnInput.value.trim(), dataRoaming: roamChk.checked }).then(function(r) {
+							var payload = {
+								action: 'set_mobile',
+								subAction: 'apn',
+								apn: apnInput.value.trim(),
+								pdpType: pdpSelect.value,
+								username: apnUserInput.value.trim(),
+								authType: apnAuthSelect.value,
+								dataRoaming: roamChk.checked
+							};
+							if (apnPassInput.value !== '')
+								payload.password = apnPassInput.value;
+							return postApi(payload).then(function(r) {
+								apnPassInput.value = '';
+								apnPassInput.placeholder = _('Blank = keep current');
 								ui.addNotification(null, E('p', r.message || _('APN configuration saved')), 'info');
 								return refreshNow(true);
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });

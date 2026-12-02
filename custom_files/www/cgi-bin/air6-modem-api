@@ -1327,6 +1327,10 @@ local function collect_modem_cached(force)
 		imsi = imsi,
 		apn = apn_val or "cmnet",
 		pdpType = pdp_type or "IPV4V6",
+		apnUser = trim(u_wan:get("network", "wan", "user_username") or u_wan:get("network", "wan", "username") or ""),
+		apnAuth = tonumber(u_wan:get("network", "wan", "user_auth") or u_wan:get("network", "wan", "auth")) or 0,
+		apnHasPassword = (tostring(u_wan:get("network", "wan", "user_password") or u_wan:get("network", "wan", "password") or "") ~= ""),
+		apnPinned = (trim(u_wan:get("network", "wan", "user_apn") or u_wan:get("network", "wan", "manual_apn_imsi") or "") ~= ""),
 		sbpId = sbp_id,
 		drdiSet = tonumber(set_idx) or 8,
 		nl06Ok = (nl06_md5 == "c05bb270d7426e03dddc11013720e772" or nl06_md5 == "aad517e3b70e92cb3bf6499452ac379e"),
@@ -3498,57 +3502,130 @@ local function get_system_summary(rt)
 end
 
 -- ============================================================================
--- Native 3GPP SMS Engine (PDU Decoder, Multi-Part Reassembler & SQLite Store)
+-- Native 3GPP SMS Engine (PDU Decoder, Multi-Part Reassembler & Atomic JSON Store)
 -- ============================================================================
-local SMS_DB_PATH = "/etc/wind/sms.db"
-local SMS_SYNC_LOCK = "/tmp/air6_sms_sync.lock"
-local SMS_SYNC_STAMP = "/tmp/air6_sms_sync.stamp"
-local SMS_PENDING_PATH = "/tmp/air6_sms_pending.json"
-local SMS_REF_SEQ_PATH = "/etc/wind/sms_ref.seq"
+local SMS = {
+	DB_PATH = "/etc/wind/sms.db",
+	STORE_PATH = "/etc/wind/sms_store.json",
+	SYNC_LOCK = "/tmp/air6_sms_sync.lock",
+	SYNC_STAMP = "/tmp/air6_sms_sync.stamp",
+	PENDING_PATH = "/tmp/air6_sms_pending.json",
+	REF_SEQ_PATH = "/etc/wind/sms_ref.seq",
+	MAX_RECORDS = 500,
+}
 
-local function ensure_sms_db()
-	os.execute("mkdir -p /etc/wind")
-	if not nixio.fs.stat(SMS_DB_PATH) then
-		local init_sql = [[
-PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS sms (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  type TEXT NOT NULL,
-  phone TEXT,
-  sms_index TEXT,
-  timestamp INTEGER,
-  text TEXT,
-  read INTEGER DEFAULT 0,
-  forward INTEGER DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_sms_timestamp ON sms(timestamp);
-CREATE INDEX IF NOT EXISTS idx_sms_read ON sms(read);
-CREATE INDEX IF NOT EXISTS idx_sms_phone ON sms(phone);
-]]
-		sys.exec("sqlite3 -cmd '.timeout 3000' " .. SMS_DB_PATH .. " " .. sh_quote(init_sql) .. " >/dev/null 2>&1")
+function SMS.normalize(parsed)
+	local store = { nextId = 1, messages = {} }
+	if type(parsed) ~= "table" then
+		return store
 	end
+	local msgs = type(parsed.messages) == "table" and parsed.messages or {}
+	local max_id = 0
+	for _, m in ipairs(msgs) do
+		if type(m) == "table" then
+			local id = tonumber(m.id) or 0
+			if id <= 0 then
+				max_id = max_id + 1
+				id = max_id
+			elseif id > max_id then
+				max_id = id
+			end
+			local ts = tonumber(m.timestamp) or 0
+			if ts > 1000000000000 then ts = math.floor(ts / 1000) end
+			store.messages[#store.messages + 1] = {
+				id = id,
+				type = (m.type == "sent") and "sent" or "received",
+				phone = tostring(m.phone or ""),
+				sms_index = tostring(m.sms_index or ""),
+				timestamp = ts,
+				text = tostring(m.text or ""),
+				read = (m.read == true or tonumber(m.read) == 1),
+			}
+		end
+	end
+	local want_next = tonumber(parsed.nextId) or 1
+	if want_next <= max_id then want_next = max_id + 1 end
+	store.nextId = want_next
+	return store
 end
 
-local function sqlite_exec(sql)
-	ensure_sms_db()
-	return sys.exec("sqlite3 -cmd '.timeout 3000' -separator '|' " .. SMS_DB_PATH .. " " .. sh_quote(sql) .. " 2>/dev/null") or ""
+function SMS.write_store(store)
+	os.execute("mkdir -p /etc/wind")
+	local norm = SMS.normalize(store)
+	table.sort(norm.messages, function(a, b)
+		if (a.timestamp or 0) ~= (b.timestamp or 0) then
+			return (a.timestamp or 0) > (b.timestamp or 0)
+		end
+		return (a.id or 0) > (b.id or 0)
+	end)
+	if #norm.messages > SMS.MAX_RECORDS then
+		local trimmed = {}
+		for i = 1, SMS.MAX_RECORDS do
+			trimmed[i] = norm.messages[i]
+		end
+		norm.messages = trimmed
+	end
+	local encoded = jsonc.stringify(norm)
+	if not encoded or encoded == "" then
+		return false
+	end
+	if not write_file_atomic(SMS.STORE_PATH, encoded) then
+		return false
+	end
+	nixio.fs.chmod(SMS.STORE_PATH, 600)
+	local st = nixio.fs.stat(SMS.STORE_PATH)
+	return (st and (tonumber(st.size) or 0) >= 2) and true or false
 end
 
-local function str_to_hex(s)
-	return ((s or ""):gsub(".", function(c)
-		return string.format("%02X", string.byte(c))
-	end))
+function SMS.ensure_db()
+	os.execute("mkdir -p /etc/wind")
+	if nixio.fs.stat(SMS.STORE_PATH) then
+		return true
+	end
+	local store = { nextId = 1, messages = {} }
+	-- One-time best-effort migration if legacy SQLite DB + sqlite3 CLI happen to exist
+	if nixio.fs.stat(SMS.DB_PATH) and trim(sys.exec("command -v sqlite3 2>/dev/null")) ~= "" then
+		local sql = "SELECT id, type, COALESCE(phone,''), COALESCE(sms_index,''), COALESCE(timestamp,0), COALESCE(read,0), hex(COALESCE(text,'')) FROM sms ORDER BY id ASC LIMIT 500;"
+		local raw = sys.exec("sqlite3 -cmd '.timeout 3000' -separator '|' " .. SMS.DB_PATH .. " " .. sh_quote(sql) .. " 2>/dev/null") or ""
+		for line in raw:gmatch("[^\n]+") do
+			local id, stype, phone, sidx, ts, rd, hex_txt = line:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)|(%-?%d+)|(%d+)|([%x]*)$")
+			if id then
+				local txt = (hex_txt or ""):gsub("(%x%x)", function(h)
+					return string.char(tonumber(h, 16))
+				end)
+				local ts_num = tonumber(ts) or 0
+				if ts_num > 1000000000000 then ts_num = math.floor(ts_num / 1000) end
+				store.messages[#store.messages + 1] = {
+					id = tonumber(id),
+					type = (stype == "sent") and "sent" or "received",
+					phone = phone,
+					sms_index = sidx,
+					timestamp = ts_num,
+					text = txt,
+					read = (tonumber(rd) == 1),
+				}
+			end
+		end
+	end
+	return SMS.write_store(store)
 end
 
-local function acquire_sms_lock(max_wait_ms)
+function SMS.read_store()
+	SMS.ensure_db()
+	local raw = read_file_str(SMS.STORE_PATH)
+	local parsed = raw and jsonc.parse(raw)
+	return SMS.normalize(parsed)
+end
+
+function SMS.acquire_lock(max_wait_ms)
 	local waited = 0
 	local limit = max_wait_ms or 4000
 	while waited <= limit do
-		local st = nixio.fs.stat(SMS_SYNC_LOCK)
+		local st = nixio.fs.stat(SMS.SYNC_LOCK)
 		if st and (os.time() - (st.mtime or 0)) > 22 then
-			nixio.fs.rmdir(SMS_SYNC_LOCK)
+			nixio.fs.rmdir(SMS.SYNC_LOCK)
 		end
-		if nixio.fs.mkdir(SMS_SYNC_LOCK) then
+		if nixio.fs.mkdir(SMS.SYNC_LOCK) then
 			return true
 		end
 		sleep_ms(120)
@@ -3557,8 +3634,8 @@ local function acquire_sms_lock(max_wait_ms)
 	return false
 end
 
-local function release_sms_lock()
-	nixio.fs.rmdir(SMS_SYNC_LOCK)
+function SMS.release_lock()
+	nixio.fs.rmdir(SMS.SYNC_LOCK)
 end
 
 local function codepoint_to_utf8(cp)
@@ -3854,28 +3931,47 @@ local function decode_sms_pdu(hex_pdu)
 	}
 end
 
-local function insert_sms_db(stype, phone, sms_idx, ts, text, is_read)
-	local p_hex = str_to_hex(tostring(phone or ""))
-	local idx_hex = str_to_hex(tostring(sms_idx or ""))
-	local t_hex = str_to_hex(tostring(text or ""))
-	local rd = is_read and 1 or 0
+function SMS.insert_unlocked(stype, phone, sms_idx, ts, text, is_read)
+	local store = SMS.read_store()
+	local msg_type = (stype == "sent") and "sent" or "received"
+	local p_str = tostring(phone or "")
+	local idx_str = tostring(sms_idx or "")
+	local t_str = tostring(text or "")
 	local t_epoch = tonumber(ts) or os.time()
+	if t_epoch > 1000000000000 then t_epoch = math.floor(t_epoch / 1000) end
 	-- Deduplicate identical received SMS within 180s window
-	if stype == "received" then
-		local dup_sql = string.format(
-			"SELECT id FROM sms WHERE type='received' AND phone=CAST(X'%s' AS TEXT) AND text=CAST(X'%s' AS TEXT) AND ABS(COALESCE(timestamp,0) - %d) <= 180 LIMIT 1;",
-			p_hex, t_hex, t_epoch
-		)
-		if trim(sqlite_exec(dup_sql)) ~= "" then
-			return false
+	if msg_type == "received" then
+		for _, m in ipairs(store.messages) do
+			if m.type == "received" and m.phone == p_str and m.text == t_str and math.abs((tonumber(m.timestamp) or 0) - t_epoch) <= 180 then
+				return false, true
+			end
 		end
 	end
-	local ins_sql = string.format(
-		"INSERT INTO sms (type, phone, sms_index, timestamp, text, read) VALUES ('%s', CAST(X'%s' AS TEXT), CAST(X'%s' AS TEXT), %d, CAST(X'%s' AS TEXT), %d);",
-		stype == "sent" and "sent" or "received", p_hex, idx_hex, t_epoch, t_hex, rd
-	)
-	sqlite_exec(ins_sql)
-	return true
+	local nid = tonumber(store.nextId) or 1
+	store.nextId = nid + 1
+	store.messages[#store.messages + 1] = {
+		id = nid,
+		type = msg_type,
+		phone = p_str,
+		sms_index = idx_str,
+		timestamp = t_epoch,
+		text = t_str,
+		read = is_read and true or false,
+	}
+	local ok_w = SMS.write_store(store)
+	return ok_w, ok_w
+end
+
+local function insert_sms_db(stype, phone, sms_idx, ts, text, is_read)
+	if not SMS.acquire_lock(3500) then
+		return false, false
+	end
+	local ok_p, ins_ok, saved_ok = pcall(SMS.insert_unlocked, stype, phone, sms_idx, ts, text, is_read)
+	SMS.release_lock()
+	if not ok_p then
+		return false, false
+	end
+	return ins_ok and true or false, saved_ok and true or false
 end
 
 local function query_atcid_commands(cmds, timeout_sec)
@@ -3889,11 +3985,11 @@ local function query_atcid_commands(cmds, timeout_sec)
 	end
 	local function read_until_done(loops)
 		local buf = ""
-		for _ = 1, (loops or 6) do
+		for _ = 1, (loops or 24) do
 			local chunk = sock:recv(4096)
 			if chunk and #chunk > 0 then
 				buf = buf .. chunk
-				if buf:find("\nOK\r") or buf:find("\nOK\n") or buf:match("^OK\r") or buf:find("ERROR") then
+				if #buf >= 262144 or buf:find("\nOK\r") or buf:find("\nOK\n") or buf:match("^OK\r") or buf:find("ERROR") then
 					break
 				end
 			else
@@ -3911,33 +4007,33 @@ local function query_atcid_commands(cmds, timeout_sec)
 	local outputs = {}
 	for _, c in ipairs(cmds) do
 		sock:send(c .. "\r\n")
-		outputs[#outputs + 1] = read_until_done(10)
+		outputs[#outputs + 1] = read_until_done(30)
 	end
 	sock:close()
 	return outputs
 end
 
 local function sync_modem_sms(force)
-	ensure_sms_db()
+	SMS.ensure_db()
 	if not force then
-		local st = nixio.fs.stat(SMS_SYNC_STAMP)
+		local st = nixio.fs.stat(SMS.SYNC_STAMP)
 		if st and (os.time() - (st.mtime or 0)) < 8 then
 			return 0
 		end
 	end
-	if not acquire_sms_lock(force and 3500 or 400) then
+	if not SMS.acquire_lock(force and 3500 or 400) then
 		return 0
 	end
 
 	local ok_run, imported_cnt = pcall(function()
-		write_file_atomic(SMS_SYNC_STAMP, tostring(os.time()))
+		write_file_atomic(SMS.SYNC_STAMP, tostring(os.time()))
 		local outs = query_atcid_commands({
 			'AT+CPMS="MT","MT","MT"',
 			"AT+CMGF=0",
 			"AT+CMGL=4",
 		}, 3)
 		local cmgl_raw = outs and outs[3] or ""
-		if cmgl_raw == "" then
+		if cmgl_raw == "" or (not cmgl_raw:find("OK", 1, true) and not cmgl_raw:find("+CMGL:", 1, true)) then
 			at_cmd('AT+CPMS="MT","MT","MT"')
 			at_cmd("AT+CMGF=0")
 			cmgl_raw = at_cmd("AT+CMGL=4")
@@ -3967,7 +4063,7 @@ local function sync_modem_sms(force)
 		end
 
 		local now = os.time()
-		local pending_raw = read_file_str(SMS_PENDING_PATH)
+		local pending_raw = read_file_str(SMS.PENDING_PATH)
 		local pending_seen = (pending_raw and jsonc.parse(pending_raw)) or {}
 		if type(pending_seen) ~= "table" then pending_seen = {} end
 		local next_pending = {}
@@ -4009,10 +4105,14 @@ local function sync_modem_sms(force)
 
 		for _, e in ipairs(singles) do
 			local is_sent = (e.type == "sent" or e.cmglStat == 2 or e.cmglStat == 3)
-			if insert_sms_db(is_sent and "sent" or "received", e.phone, tostring(e.cmglIndex), e.timestamp, e.text, is_sent) then
+			local ins_ok, saved_ok = SMS.insert_unlocked(is_sent and "sent" or "received", e.phone, tostring(e.cmglIndex), e.timestamp, e.text, is_sent)
+			if ins_ok then
 				imported = imported + 1
 			end
-			del_indices[#del_indices + 1] = e.cmglIndex
+			-- CRITICAL: only delete from modem/SIM after verified atomic persistence on disk!
+			if saved_ok then
+				del_indices[#del_indices + 1] = e.cmglIndex
+			end
 		end
 
 		for _, g in ipairs(group_order) do
@@ -4033,46 +4133,53 @@ local function sync_modem_sms(force)
 				end
 				local merged_text = table.concat(buf)
 				local idx_csv = table.concat(g.indices, ",")
+				local group_saved = true
 				if merged_text ~= "" then
 					-- If only tail part(s) (seq >= 2) were orphaned in modem because legacy daemon imported part 1 earlier,
 					-- stitch onto matching part 1 row if same sender and missing part 1
 					local stitched = false
 					if g.parts[1] == nil and g.parts[2] ~= nil then
-						local p_hex = str_to_hex(g.phone)
-						local cand_raw = sqlite_exec(string.format(
-							"SELECT id, hex(COALESCE(text,'')) FROM sms WHERE type='received' AND phone=CAST(X'%s' AS TEXT) ORDER BY id DESC LIMIT 5;",
-							p_hex
-						))
-						for cline in cand_raw:gmatch("[^\n]+") do
-							local cid, chex = cline:match("^(%d+)|([%x]+)$")
-							if cid and chex then
-								local ctxt = chex:gsub("(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+						local st_store = SMS.read_store()
+						local checked = 0
+						for _, m in ipairs(st_store.messages) do
+							if m.type == "received" and m.phone == g.phone then
+								checked = checked + 1
+								local ctxt = tostring(m.text or "")
 								if #ctxt >= 55 and not ctxt:find(merged_text, 1, true) and ctxt:match("[A-Za-z0-9/:%.]$") then
-									local full_hex = str_to_hex(ctxt .. merged_text)
-									sqlite_exec(string.format("UPDATE sms SET text=CAST(X'%s' AS TEXT) WHERE id=%d;", full_hex, tonumber(cid)))
-									stitched = true
-									imported = imported + 1
+									m.text = ctxt .. merged_text
+									if SMS.write_store(st_store) then
+										stitched = true
+										group_saved = true
+										imported = imported + 1
+									else
+										group_saved = false
+									end
 									break
 								end
+								if checked >= 5 then break end
 							end
 						end
 					end
-					if not stitched then
+					if not stitched and group_saved then
 						local is_sent = (g.type == "sent")
-						if insert_sms_db(is_sent and "sent" or "received", g.phone, idx_csv, g.timestamp, merged_text, is_sent) then
+						local ins_ok, saved_ok = SMS.insert_unlocked(is_sent and "sent" or "received", g.phone, idx_csv, g.timestamp, merged_text, is_sent)
+						if ins_ok then
 							imported = imported + 1
 						end
+						group_saved = saved_ok
 					end
 				end
-				for _, ix in ipairs(g.indices) do
-					del_indices[#del_indices + 1] = ix
+				if group_saved then
+					for _, ix in ipairs(g.indices) do
+						del_indices[#del_indices + 1] = ix
+					end
 				end
 			else
 				next_pending[g.key] = first_seen
 			end
 		end
 
-		write_file_atomic(SMS_PENDING_PATH, jsonc.stringify(next_pending))
+		write_file_atomic(SMS.PENDING_PATH, jsonc.stringify(next_pending))
 
 		if #del_indices > 0 then
 			table.sort(del_indices)
@@ -4090,7 +4197,7 @@ local function sync_modem_sms(force)
 		return imported
 	end)
 
-	release_sms_lock()
+	SMS.release_lock()
 	if ok_run and (tonumber(imported_cnt) or 0) > 0 then
 		os.remove(FAST_CACHE.sys)
 	end
@@ -4098,33 +4205,40 @@ local function sync_modem_sms(force)
 end
 
 get_unread_sms_count = function()
-	return tonumber(trim(sqlite_exec("SELECT COUNT(*) FROM sms WHERE read=0;"))) or 0
+	local store = SMS.read_store()
+	local cnt = 0
+	for _, m in ipairs(store.messages) do
+		if not m.read then cnt = cnt + 1 end
+	end
+	return cnt
 end
 
-local function list_sms()
-	sync_modem_sms(true)
-	-- Use hex(text) in sqlite3 so multi-line UTF-8 SMS never breaks row delimiters
-	local sql = "SELECT id, type, COALESCE(phone,''), COALESCE(timestamp,0), COALESCE(read,0), hex(COALESCE(text,'')) FROM sms ORDER BY timestamp DESC, id DESC LIMIT 100;"
-	local raw = sqlite_exec(sql)
-	local list = {}
-	for line in raw:gmatch("[^\n]+") do
-		local id, stype, phone, ts, rd, hex_txt = line:match("^(%d+)|([^|]*)|([^|]*)|(%-?%d+)|(%d+)|([%x]*)$")
-		if id then
-			local txt = (hex_txt or ""):gsub("(%x%x)", function(h)
-				return string.char(tonumber(h, 16))
-			end)
-			local ts_num = tonumber(ts) or 0
-			if ts_num > 1000000000000 then ts_num = math.floor(ts_num / 1000) end
-			list[#list + 1] = {
-				id = tonumber(id),
-				type = stype ~= "" and stype or "received",
-				phone = phone,
-				timestamp = ts_num,
-				timeStr = ts_num > 0 and os.date("%Y-%m-%d %H:%M", ts_num) or "--",
-				read = (tonumber(rd) == 1),
-				text = txt,
-			}
+local function list_sms(skip_sync)
+	if not skip_sync then
+		sync_modem_sms(true)
+	end
+	local store = SMS.read_store()
+	table.sort(store.messages, function(a, b)
+		if (a.timestamp or 0) ~= (b.timestamp or 0) then
+			return (a.timestamp or 0) > (b.timestamp or 0)
 		end
+		return (a.id or 0) > (b.id or 0)
+	end)
+	local list = {}
+	local limit = math.min(#store.messages, 100)
+	for i = 1, limit do
+		local m = store.messages[i]
+		local ts_num = tonumber(m.timestamp) or 0
+		if ts_num > 1000000000000 then ts_num = math.floor(ts_num / 1000) end
+		list[#list + 1] = {
+			id = tonumber(m.id) or i,
+			type = (m.type == "sent") and "sent" or "received",
+			phone = tostring(m.phone or ""),
+			timestamp = ts_num,
+			timeStr = ts_num > 0 and os.date("%Y-%m-%d %H:%M", ts_num) or "--",
+			read = m.read and true or false,
+			text = tostring(m.text or ""),
+		}
 	end
 	return list
 end
@@ -6303,9 +6417,9 @@ end
 
 local function next_sms_concat_ref()
 	os.execute("mkdir -p /etc/wind")
-	local cur = tonumber(read_file_str(SMS_REF_SEQ_PATH)) or math.random(1, 240)
+	local cur = tonumber(read_file_str(SMS.REF_SEQ_PATH)) or math.random(1, 240)
 	local nxt = (cur % 254) + 1
-	write_file_atomic(SMS_REF_SEQ_PATH, tostring(nxt))
+	write_file_atomic(SMS.REF_SEQ_PATH, tostring(nxt))
 	return nxt
 end
 
@@ -6370,7 +6484,7 @@ local function send_sms_via_atcid(phone, text)
 		return false, build_err or "收件人号码格式无效", 0
 	end
 
-	acquire_sms_lock(5000)
+	SMS.acquire_lock(5000)
 	local pcall_ok, send_ok, err_msg, seg_sent = pcall(function()
 		local sock = nixio.socket("inet", "stream")
 		if not sock then
@@ -6437,7 +6551,7 @@ local function send_sms_via_atcid(phone, text)
 		sock:close()
 		return true, nil, #pdus
 	end)
-	release_sms_lock()
+	SMS.release_lock()
 
 	if not pcall_ok then
 		return false, tostring(send_ok), 0
@@ -6967,58 +7081,101 @@ elseif action == "set_mobile" then
 				or "数据漫游已关闭：处于漫游状态时将自动断开蜂窝数据流量",
 		})
 	elseif sub == "apn" then
-		if body.dataRoaming ~= nil and u:get("network", "wan") then
-			local r_val = body.dataRoaming and "1" or "0"
-			u:set("network", "wan", "dataroaming", r_val)
-			u:set("network", "wan", "user_dataroaming", r_val)
-			u:commit("network")
-		end
-		local raw_apn = trim(tostring(body.apn or ""))
-		local pdp = tostring(body.pdpType or "IPV4V6"):gsub("[^%w]", "")
-		if body.auto == true or raw_apn == "" or raw_apn:lower() == "auto" or raw_apn == "自动" or raw_apn == "自动匹配" then
-			if u:get("network", "wan") then
-				u:delete("network", "wan", "manual_apn_imsi")
-				u:set("network", "wan", "auto_conf", "1")
+		do
+			if body.dataRoaming ~= nil and u:get("network", "wan") then
+				local r_val = body.dataRoaming and "1" or "0"
+				u:set("network", "wan", "dataroaming", r_val)
+				u:set("network", "wan", "user_dataroaming", r_val)
 				u:commit("network")
 			end
-			os.execute("(rmdir /tmp/air6-nr-attempted 2>/dev/null; AIR6_RUN_SUFFIX='-autoapn' /bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1) &")
-			invalidate_modem_cache()
-			send_json(200, { ok = true, message = "已恢复多网全自动 APN 匹配模式（移动/联通/电信/广电/国际卡插卡即自动拨号）" })
-			os.exit(0)
-		end
-		local apn = raw_apn:gsub("[^%w%.%-%_]", "")
-		if apn == "" then
-			send_json(400, { ok = false, error = "APN 接入点名称格式无效（留空或填 auto 可恢复全自动匹配）" })
-			os.exit(0)
-		end
-		local iptype = (pdp == "IP" and "1") or (pdp == "IPV6" and "2") or "3"
-		local cur_imsi = trim(at_cmd("AT+CIMI")):match("(%d%d%d%d%d%d%d%d%d%d%d%d%d%d+)") or ""
-		if u:get("network", "wan") then
-			u:set("network", "wan", "apn", apn)
-			u:set("network", "wan", "iaapn", apn)
-			u:set("network", "wan", "iptype", iptype)
-			u:set("network", "wan", "auth", "0")
-			u:set("network", "wan", "username", "")
-			u:set("network", "wan", "password", "")
-			if cur_imsi ~= "" then
-				u:set("network", "wan", "manual_apn_imsi", cur_imsi)
+			local raw_apn = trim(tostring(body.apn or ""))
+			local pdp = tostring(body.pdpType or "IPV4V6"):upper():gsub("[^%w]", "")
+			if pdp ~= "IP" and pdp ~= "IPV6" and pdp ~= "IPV4V6" then
+				pdp = "IPV4V6"
 			end
-			u:commit("network")
-		end
-		local target_cid = 2
-		local cur_cgd = at_cmd("AT+CGDCONT?")
-		local cid1_apn = cur_cgd:match('%+CGDCONT:%s*1,"[^"]+","([^"]*)"')
-		if cid1_apn and cid1_apn:lower() ~= "ims" and cid1_apn:lower() ~= "sos" then
-			target_cid = 1
-		end
-		local cgd_resp = at_cmd(string.format('AT+CGDCONT=%d,"%s","%s"', target_cid, pdp ~= "" and pdp or "IPV4V6", apn))
-		RF_LOCK.mipc_exec("--apn_ia_set " .. sh_quote(apn))
-		os.execute("ifup wan >/dev/null 2>&1 &")
-		local m = collect_modem_cached(true)
-		if cgd_resp:find("OK", 1, true) or m.apn == apn then
-			send_json(200, { ok = true, message = string.format("自定义 APN 已生效：%s (%s)；若日后更换其他 SIM 卡将自动恢复多网智能匹配", apn, pdp) })
-		else
-			send_json(500, { ok = false, error = "基带拒绝写入该 APN 参数" })
+			if body.auto == true or raw_apn == "" or raw_apn:lower() == "auto" or raw_apn == "自动" or raw_apn == "自动匹配" then
+				if u:get("network", "wan") then
+					for _, k in ipairs({ "manual_apn_imsi", "user_apn", "user_apn_imsi", "user_username", "user_password", "user_auth", "user_iptype" }) do
+						u:delete("network", "wan", k)
+					end
+					u:set("network", "wan", "auto_conf", "1")
+					u:commit("network")
+				end
+				os.execute("(rmdir /tmp/air6-nr-attempted 2>/dev/null; AIR6_RUN_SUFFIX='-autoapn' /bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1) &")
+				invalidate_modem_cache()
+				send_json(200, { ok = true, message = "已恢复多网全自动 APN 匹配模式（移动/联通/电信/广电/国际卡插卡即自动拨号）" })
+				os.exit(0)
+			end
+			local apn = raw_apn:gsub("[^%w%.%-%_]", "")
+			if apn == "" then
+				send_json(400, { ok = false, error = "APN 接入点名称格式无效（留空或填 auto 可恢复全自动匹配）" })
+				os.exit(0)
+			end
+			local iptype = (pdp == "IP" and "1") or (pdp == "IPV6" and "2") or "3"
+			local uname = tostring(body.username or ""):gsub("[%c]", ""):sub(1, 128)
+			uname = trim(uname)
+			local auth_map = { ["0"] = "0", ["1"] = "1", ["2"] = "2", ["3"] = "3", NONE = "0", PAP = "1", CHAP = "2", PAPCHAP = "3", ["PAP/CHAP"] = "3", ["PAP-CHAP"] = "3", AUTO = "3" }
+			local auth_code = "0"
+			if body.authType ~= nil and trim(tostring(body.authType)) ~= "" then
+				local norm_a = trim(tostring(body.authType)):upper():gsub("[^A-Z0-9/%-]", "")
+				auth_code = auth_map[norm_a] or "0"
+			elseif uname ~= "" then
+				auth_code = "3"
+			end
+			local upass = ""
+			if body.clearPassword == true or (auth_code == "0" and uname == "" and trim(tostring(body.password or "")) == "") then
+				upass = ""
+			elseif body.password ~= nil and tostring(body.password) ~= "" then
+				upass = tostring(body.password):gsub("[%c]", ""):sub(1, 128)
+			elseif u:get("network", "wan") then
+				upass = tostring(u:get("network", "wan", "user_password") or u:get("network", "wan", "password") or "")
+			end
+			local cur_imsi = trim(at_cmd("AT+CIMI")):match("(%d%d%d%d%d%d%d%d%d%d%d%d%d%d+)") or ""
+			local roam_str = "1"
+			if u:get("network", "wan") then
+				roam_str = (u:get("network", "wan", "user_dataroaming") or u:get("network", "wan", "dataroaming") or "1") == "0" and "0" or "1"
+				u:set("network", "wan", "apn", apn)
+				u:set("network", "wan", "iaapn", apn)
+				u:set("network", "wan", "iptype", iptype)
+				u:set("network", "wan", "iaiptype", iptype)
+				u:set("network", "wan", "roamingtype", iptype)
+				u:set("network", "wan", "iaroamingtype", iptype)
+				u:set("network", "wan", "auth", auth_code)
+				u:set("network", "wan", "username", uname)
+				u:set("network", "wan", "password", upass)
+				u:set("network", "wan", "auto_conf", "0")
+				u:set("network", "wan", "user_apn", apn)
+				u:set("network", "wan", "user_username", uname)
+				u:set("network", "wan", "user_password", upass)
+				u:set("network", "wan", "user_auth", auth_code)
+				u:set("network", "wan", "user_iptype", iptype)
+				if cur_imsi ~= "" then
+					u:set("network", "wan", "manual_apn_imsi", cur_imsi)
+					u:set("network", "wan", "user_apn_imsi", cur_imsi)
+				end
+				u:commit("network")
+			end
+			local target_cid = 2
+			local cur_cgd = at_cmd("AT+CGDCONT?")
+			local cid1_apn = cur_cgd:match('%+CGDCONT:%s*1,"[^"]+","([^"]*)"')
+			if cid1_apn and cid1_apn:lower() ~= "ims" and cid1_apn:lower() ~= "sos" then
+				target_cid = 1
+			end
+			local cgd_resp = at_cmd(string.format('AT+CGDCONT=%d,"%s","%s"', target_cid, pdp, apn))
+			RF_LOCK.mipc_exec("--apn_ia_set " .. sh_quote(apn))
+			sys.exec(string.format(
+				"ql_datacall --check_ia %s %d %d %s %s %d %s %s >/dev/null 2>&1",
+				sh_quote(apn), tonumber(iptype) or 3, tonumber(iptype) or 3,
+				sh_quote(uname), sh_quote(upass), tonumber(auth_code) or 0, sh_quote("0xfffdffff"), roam_str
+			))
+			os.execute("(ifdown wan >/dev/null 2>&1; ql_datacall --data_call_deact 1 >/dev/null 2>&1; sleep 1; ifup wan >/dev/null 2>&1) &")
+			local m = collect_modem_cached(true)
+			if cgd_resp:find("OK", 1, true) or m.apn == apn then
+				local auth_lbl = (auth_code == "1" and "PAP") or (auth_code == "2" and "CHAP") or (auth_code == "3" and "PAP/CHAP") or "无认证"
+				send_json(200, { ok = true, message = string.format("自定义 APN 已生效：%s (%s · %s)；已绑定当前 SIM 卡，换卡将自动恢复智能匹配", apn, pdp, auth_lbl) })
+			else
+				send_json(500, { ok = false, error = "基带拒绝写入该 APN 参数" })
+			end
 		end
 	elseif sub == "pin" then
 		local pin = tostring(body.pin or ""):gsub("[^%d]", "")
@@ -7781,27 +7938,63 @@ elseif action == "save_firewall" then
 	end
 
 elseif action == "sms_action" then
-	ensure_sms_db()
+	SMS.ensure_db()
 	local sub = body.subAction or ""
 	if sub == "mark_read" and tonumber(body.id) then
-		sqlite_exec(string.format("UPDATE sms SET read=1 WHERE id=%d;", tonumber(body.id)))
+		local tid = tonumber(body.id)
+		if SMS.acquire_lock(3000) then
+			pcall(function()
+				local st = SMS.read_store()
+				for _, m in ipairs(st.messages) do
+					if tonumber(m.id) == tid then m.read = true end
+				end
+				SMS.write_store(st)
+			end)
+			SMS.release_lock()
+		end
 		os.remove(FAST_CACHE.sys)
 		send_json(200, { ok = true })
 	elseif sub == "delete" and tonumber(body.id) then
-		sqlite_exec(string.format("DELETE FROM sms WHERE id=%d;", tonumber(body.id)))
+		local tid = tonumber(body.id)
+		if SMS.acquire_lock(3000) then
+			pcall(function()
+				local st = SMS.read_store()
+				local kept = {}
+				for _, m in ipairs(st.messages) do
+					if tonumber(m.id) ~= tid then kept[#kept + 1] = m end
+				end
+				st.messages = kept
+				SMS.write_store(st)
+			end)
+			SMS.release_lock()
+		end
 		os.remove(FAST_CACHE.sys)
 		send_json(200, { ok = true, message = "短信记录删除成功" })
 	elseif sub == "delete_all" then
-		sqlite_exec("DELETE FROM sms;")
+		if SMS.acquire_lock(3000) then
+			pcall(function()
+				local st = SMS.read_store()
+				st.messages = {}
+				SMS.write_store(st)
+			end)
+			SMS.release_lock()
+		end
 		os.remove(FAST_CACHE.sys)
 		send_json(200, { ok = true, message = "全部本地短信记录已清空", messages = {} })
 	elseif sub == "mark_all_read" then
-		sqlite_exec("UPDATE sms SET read=1;")
+		if SMS.acquire_lock(3000) then
+			pcall(function()
+				local st = SMS.read_store()
+				for _, m in ipairs(st.messages) do m.read = true end
+				SMS.write_store(st)
+			end)
+			SMS.release_lock()
+		end
 		os.remove(FAST_CACHE.sys)
 		send_json(200, { ok = true, message = "全部未读短信已标为已读" })
 	elseif sub == "sync" then
 		local cnt = sync_modem_sms(true)
-		local msgs = list_sms()
+		local msgs = list_sms(true)
 		send_json(200, {
 			ok = true,
 			syncedCount = cnt,
@@ -8112,7 +8305,9 @@ elseif action == "system_action" or action == "system_maint" then
 			u:set("network", "lan_compat", "ipaddr", "192.168.3.1")
 			u:set("network", "lan_compat", "netmask", "255.255.255.0")
 		end
-		u:delete("network", "wan", "manual_apn_imsi")
+		for _, k in ipairs({ "manual_apn_imsi", "user_apn", "user_apn_imsi", "user_username", "user_password", "user_auth", "user_iptype" }) do
+			u:delete("network", "wan", k)
+		end
 		u:delete("network", "wan", "user_dataroaming")
 		u:set("network", "wan", "proto", "ql_datacall")
 		u:set("network", "wan", "device", "ccmni")
@@ -8183,8 +8378,8 @@ elseif action == "system_action" or action == "system_maint" then
 
 		-- 6. Clear SMS, call history & Web Console login password -> factory passwordless default
 		pcall(function()
-			ensure_sms_db()
-			sqlite_exec("DELETE FROM sms;")
+			SMS.write_store({ nextId = 1, messages = {} })
+			os.remove(SMS.DB_PATH)
 		end)
 		os.remove(CALL_HISTORY_PATH)
 		os.remove(TELEPHONY_STATE_PATH)

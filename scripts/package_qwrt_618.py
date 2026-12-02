@@ -47,8 +47,8 @@ def main() -> None:
     now_dt = datetime.now(tz8)
 
     ap = argparse.ArgumentParser(description="Build SoftBank Air6 OpenWrt release assets & OTA manifest")
-    ap.add_argument("--version", default="26.12.05")
-    ap.add_argument("--build-code", type=int, default=2026120202)
+    ap.add_argument("--version", default="26.12.06")
+    ap.add_argument("--build-code", type=int, default=2026120203)
     ap.add_argument("--spft-zip", type=Path, help="Optional local path to SPFlashTool.zip to bundle into SP Flash ZIP")
     args = ap.parse_args()
 
@@ -306,19 +306,19 @@ def main() -> None:
         },
         "changelog": {
             "zh": [
-                "【核心修复：设置 OpenWrt 密码后无法读取 5G 基带状态】修复 LuCI sysauth_http Cookie 路径限定在 /cgi-bin/luci/ 且 uhttpd 过滤自定义 X-Ubus-Session 请求头导致的 401 鉴权失败问题；所有 5 个 5G 基带页面（总览卡片、5G 蜂窝概览、锁频锁小区、短信、AT 终端）现自动通过 LuCI rpc.getSessionID() 携带标准 Authorization: Bearer 会话头，后端实时校验有效 root ubus 会话并拦截未登录/伪造请求",
-                "【修复：WebUI AT 终端发送指令不响应】兼容 AT 终端前端发送的 at_cmd 与后端 run_at 指令别名，确保交互式 AT 调试正常工作",
-                "【完整继承 v26.12.04 全部射频与防卡顿增强】包含 n41 全频段 TX（2496–2690 MHz）+ n78 3×49 PA 校准自愈、QUIC MTU 1420 防黑洞、VPN 友好型向下 MSS 1360、dnsmasq min_cache_ttl=0、20 秒 n41 百兆锚定及原生签名 V86.P56 全频段+CA-218 基带",
+                "【核心修复：OpenWrt 5G 短信中心收不到短信 / 短信丢失】移除 OpenWrt 固件内不存在的 sqlite3 依赖，重构为零依赖纯 Lua 原子存储（/etc/wind/sms_store.json，0600 权限，单条与多段中文长短信 PDU 完整解码重组），并新增落盘校验护栏——仅在确认写入磁盘成功后才清理基带 MT 槽位；同时修复 start.sh 开机短信同步路径指向 air6-modem-api",
+                "【新增：页面自定义 APN 认证（用户名/密码/PAP·CHAP/PDP 类型）+ 内置日本 UQ mobile（PLMN 44051）参数】5G 蜂窝概览页支持直接配置 APN 用户名、密码（留空保留原密码不回传明文）、PAP/CHAP 认证方式与 IPv4/IPv6 类型，按 IMSI 绑定且换卡自动恢复智能匹配；内置 UQ mobile（44051）正式参数并设置 auto_conf=0 避免被默认数据库覆盖",
+                "【完整继承 v26.12.05 / v26.12.04 全部修复】包含修改 OpenWrt 密码后 5G 基带鉴权修复（LuCI ubus Bearer）、AT 终端指令兼容、n41 全频段 TX（2496–2690 MHz）+ n78 3×49 PA 校准自愈、QUIC MTU 1420 防黑洞、VPN 友好型向下 MSS 1360、dnsmasq min_cache_ttl=0 与原生签名 V86.P56 基带",
             ],
             "en": [
-                "Fix 5G Modem Status Unavailable After Setting OpenWrt Root Password: resolved 401 Unauthorized errors caused by LuCI sysauth_http cookie path (/cgi-bin/luci/) isolation and uhttpd stripping custom X-Ubus-Session headers; all 5 LuCI 5G modem views now send standard Authorization: Bearer <ubus_sid> verified live via ubus session get",
-                "Fix WebUI AT Terminal Action Alias: accepted both at_cmd and run_at POST actions in air6-modem-api so interactive AT terminal commands execute reliably",
-                "Includes all v26.12.04 RF & anti-stall fixes: full-band n41 TX (2496-2690 MHz) & n78 3x49 PA self-healing calibration, QUIC MTU 1420 guard, VPN-safe MSS 1360 clamp, dnsmasq min_cache_ttl=0, 20s 100 MHz boot anchor, and native signed V86.P56 full-band + CA-218 modem",
+                "Fix 5G SMS Inbox Not Receiving / Dropping Messages on OpenWrt: replaced missing sqlite3 CLI calls with a zero-dependency atomic pure-Lua JSON store (/etc/wind/sms_store.json, mode 0600) supporting single & multi-part UCS-2/GSM-7 PDU reassembly, guarding AT+CMGD deletion until verified disk persistence, and fixed start.sh boot SMS sync path to air6-modem-api",
+                "Add WebUI Custom APN Authentication (Username / Password / PAP / CHAP / PDP Type) & Built-In Japan UQ mobile (PLMN 44051): save custom APN credentials bound per-IMSI (blank password preserves existing secret, auto-resets on SIM swap) with auto_conf=0 protection against default_apn.json overrides",
+                "Includes all v26.12.05 & v26.12.04 fixes: LuCI ubus Bearer auth after root password change, AT console at_cmd alias, full-band n41 TX (2496-2690 MHz) & n78 3x49 PA self-healing calibration, QUIC MTU 1420 guard, VPN-safe MSS 1360 clamp, dnsmasq min_cache_ttl=0, and native signed V86.P56 modem",
             ],
             "ja": [
-                "OpenWrt パスワード設定後に 5G モデム状態が取得できない問題を修正：LuCI の sysauth_http Cookie パス制限（/cgi-bin/luci/）および uhttpd のカスタムヘッダ除外による 401 エラーを解消し、全 5 つの 5G モデム画面から標準 Authorization: Bearer <ubus_sid> を送信・ubus セッションで検証するよう修正",
-                "WebUI AT コンソールのコマンド送信を修正：air6-modem-api で at_cmd と run_at の両方を受理するよう統一",
-                "v26.12.04 の全修正（n41 全帯域 TX 2496–2690 MHz ＆ n78 3×49 PA 自動校正、QUIC MTU 1420、VPN 対応 MSS 1360、dnsmasq min_cache_ttl=0、ネイティブ署名 V86.P56 全帯域+CA-218 モデム）を継承",
+                "OpenWrt で 5G SMS が受信・表示されない不具合を修正：未搭載の sqlite3 依存を撤廃しゼロ依存の原子的 Lua JSON ストア（/etc/wind/sms_store.json）へ刷新、単発・連結長文 PDU のデコードと永続化確認後のみ AT+CMGD 削除する保護機構を追加、start.sh の起動時同期パスも air6-modem-api へ修正",
+                "WebUI カスタム APN 認証（ユーザー名／パスワード／PAP・CHAP／PDP タイプ）＆日本 UQ mobile（PLMN 44051）標準対応を追加：IMSI 紐付けで SIM 交換時は自動復旧、パスワード空欄時は既存シークレットを保持し auto_conf=0 で誤上書きを防止",
+                "v26.12.05 / v26.12.04 の全修正（パスワード設定後のモデム状態取得修正、n41 全帯域 TX 2496–2690 MHz ＆ n78 3×49 PA 自動校正、QUIC MTU 1420、VPN 対応 MSS 1360、ネイティブ署名 V86.P56 モデム）を継承",
             ],
         },
         "assets": ota_assets,

@@ -62,7 +62,7 @@ This repository provides a turnkey **OpenWrt (Linux 6.18.65)** firmware distribu
 ### Initial Installation: SP Flash Tool V6.2124 (Only Recommended Method)
 
 1. Download the all-in-one SP Flash bundle from [**GitHub Releases (Latest)**](https://github.com/Angrtoy/openwrt/releases/latest):
-   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.05.zip`
+   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.06.zip`
    - *Or clone this repository and run `python3 unpack_sp_flash.py` (or double-click `一键生成SP线刷包_Windows双击运行.bat` on Windows) to verify and assemble the SP Flash folder locally.*
 2. Extract to a **pure ASCII path without spaces** (e.g., `C:\Air6_OpenWrt_SP_Flash`).
 3. First-time Windows users: run `1_Install_MTK_Driver.bat` (**on Windows 11, disable Windows Security → Core Isolation → Memory Integrity and reboot first**).
