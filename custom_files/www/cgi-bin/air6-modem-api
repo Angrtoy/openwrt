@@ -7016,12 +7016,14 @@ elseif action == "set_mobile" then
 		local apn_pass = tostring(body.password or ""):gsub("[%c]", ""):sub(1, 100)
 		local auth_raw = trim(tostring(body.authType or "")):upper():gsub("[^%w/]", "")
 		local auth_names = { NONE = "0", PAP = "1", CHAP = "2", PAPCHAP = "3", ["PAP/CHAP"] = "3" }
+		local auth_given = (auth_raw ~= "")
 		local apn_auth = auth_names[auth_raw] or auth_raw
 		if apn_auth ~= "1" and apn_auth ~= "2" and apn_auth ~= "3" then
 			apn_auth = "0"
 		end
-		-- A username without an explicit method almost always means CHAP-OR-PAP in the field
-		if apn_user ~= "" and apn_auth == "0" then
+		-- Only infer CHAP-OR-PAP when the page sent no method at all; an explicit
+		-- choice (including NONE) always wins over the username heuristic.
+		if not auth_given and apn_user ~= "" then
 			apn_auth = "3"
 		end
 
