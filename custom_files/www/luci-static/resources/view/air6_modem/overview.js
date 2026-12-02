@@ -222,6 +222,20 @@ return view.extend({
 
 		var initialModem = (initial && initial.modem) ? initial.modem : {};
 		var apnInput  = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:240px;', 'placeholder': _('Leave blank for auto (cmnet/3gnet/ctnet/cbnet)'), 'value': (initialModem.apn && initialModem.apn !== '自动匹配') ? initialModem.apn : '' });
+		var apnUserInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:220px;margin-right:6px;', 'placeholder': _('Username (optional)'), 'value': initialModem.apnUser || '' });
+		var apnPassInput = E('input', { 'class': 'cbi-input-password', 'type': 'password', 'style': 'width:220px;margin-right:6px;', 'placeholder': _('Password (blank = keep current)'), 'autocomplete': 'new-password' });
+		var apnAuthSel = E('select', { 'class': 'cbi-input-select', 'style': 'width:230px;' }, [
+			E('option', { 'value': '3', 'selected': (String(initialModem.apnAuth || '3') === '3') ? '' : null }, _('PAP or CHAP (auto, recommended)')),
+			E('option', { 'value': '2', 'selected': String(initialModem.apnAuth) === '2' ? '' : null }, _('CHAP only')),
+			E('option', { 'value': '1', 'selected': String(initialModem.apnAuth) === '1' ? '' : null }, _('PAP only')),
+			E('option', { 'value': '0', 'selected': String(initialModem.apnAuth) === '0' ? '' : null }, _('None'))
+		]);
+		var apnPdpSel = E('select', { 'class': 'cbi-input-select', 'style': 'width:160px;' }, [
+			E('option', { 'value': 'IPV4V6', 'selected': (String(initialModem.pdpType || 'IPV4V6').toUpperCase() === 'IPV4V6') ? '' : null }, 'IPv4/IPv6'),
+			E('option', { 'value': 'IP', 'selected': String(initialModem.pdpType || '').toUpperCase() === 'IP' ? '' : null }, 'IPv4'),
+			E('option', { 'value': 'IPV6', 'selected': String(initialModem.pdpType || '').toUpperCase() === 'IPV6' ? '' : null }, 'IPv6')
+		]);
+		var apnAuthPrefilled = false;
 		var ratSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:260px;' }, [
 			E('option', { 'value': '21', 'selected': (initialModem.ratCode == 21 || !initialModem.ratCode) ? '' : null }, _('5G SA/NSA + 4G Auto (Recommended)')),
 			E('option', { 'value': '19', 'selected': initialModem.ratCode == 19 ? '' : null }, _('5G NR Standalone Only (NR Only)')),
@@ -243,6 +257,17 @@ return view.extend({
 			carriers.forEach(function(c) {
 				if (c.band) activeBands[String(c.band).toUpperCase()] = c.role || 'CC';
 			});
+
+			// First telemetry may land after render(): seed the APN auth fields exactly once
+			if (!apnAuthPrefilled && m.apn) {
+				apnUserInput.value = m.apnUser || '';
+				if (['0', '1', '2', '3'].indexOf(String(m.apnAuth)) >= 0)
+					apnAuthSel.value = String(m.apnAuth);
+				var pt = String(m.pdpType || '').toUpperCase();
+				if (pt === 'IP' || pt === 'IPV6' || pt === 'IPV4V6')
+					apnPdpSel.value = pt;
+				apnAuthPrefilled = true;
+			}
 
 			var sccs = carriers.slice(1);
 			var weakScc = null;
@@ -542,17 +567,42 @@ return view.extend({
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, _('Access Point Name (blank = auto)')),
 				E('div', { 'class': 'cbi-value-field' }, [
-					apnInput, ' ',
+					apnInput, ' ', apnPdpSel
+				])
+			]),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, _('APN Authentication (optional)')),
+				E('div', { 'class': 'cbi-value-field' }, [
+					apnUserInput, apnPassInput, apnAuthSel,
+					E('div', { 'style': 'font-size:11.5px;color:var(--a6-sub);margin-top:4px;' },
+						_('Needed by MVNO SIMs whose operator rejects the built-in SIM database, e.g. UQ mobile / au: APN uqmobile.jp, user uq@uqmobile.jp, password uq, PAP or CHAP.'))
+				])
+			]),
+			E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, ' '),
+				E('div', { 'class': 'cbi-value-field' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-save',
-						'style': 'margin-left:8px;',
 						'click': ui.createHandlerFn(this, function() {
-							return postApi({ action: 'set_mobile', subAction: 'apn', apn: apnInput.value.trim(), dataRoaming: roamChk.checked }).then(function(r) {
+							return postApi({
+								action: 'set_mobile',
+								subAction: 'apn',
+								apn: apnInput.value.trim(),
+								pdpType: apnPdpSel.value,
+								username: apnUserInput.value.trim(),
+								password: apnPassInput.value,
+								authType: apnAuthSel.value,
+								dataRoaming: roamChk.checked
+							}).then(function(r) {
+								apnPassInput.value = '';
 								ui.addNotification(null, E('p', r.message || _('APN configuration saved')), 'info');
 								return refreshNow(true);
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
-					}, _('Save APN & Roaming'))
+					}, _('Save APN & Roaming')),
+					' ',
+					E('span', { 'style': 'font-size:11.5px;color:var(--a6-sub);margin-left:8px;' },
+						_('Saved as a pinned profile: it survives reboot and SIM re-insert, and is used before the built-in operator table.'))
 				])
 			]),
 			E('div', { 'class': 'cbi-value' }, [

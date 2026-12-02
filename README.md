@@ -34,6 +34,7 @@
 - **原生 RSA-2048 合法签名全频段 5G 基带（零内存注入）**：
   - **Slot B（默认运行）**：内置迭代 9 原生签名 `V86.P56` 基带，支持 6 LTE（B1/3/5/8/41/42）+ 8 NR（n1/3/28/41/77/78/79）全频段、`n41` 全段 `2496–2690 MHz`、欧版 PA/ETM 100 MHz 上行校准与 5G SA 多载波聚合（CA-218），无需 DRAM 注入，开机直连上线。
   - **Slot A（安全兜底）**：完整保留原厂签名 `V109.P23` 基带。
+- **可视化自定义 APN（含认证方式）**：`5G 移动网络 → Cellular & CA Status` 可直接填写 APN、用户名、密码与认证方式（无 / PAP / CHAP / PAP-CHAP）与 PDP 类型，保存后作为**固定配置**写入 `/overlay`，重启与重新插卡均保留，并优先于内置运营商表与 SIM 数据库；同时内置 **UQ mobile / au（PLMN 44051）** 官方零售参数（`uqmobile.jp` / `uq@uqmobile.jp` / `uq` / CHAP），不必再手工改 uci。
 - **全功能预置（内置于 `/rom`）**：
   - Wi-Fi 7 BE19000 三频（2.4G / 5G / 6G）与 MLO 多链路聚合；
   - 预装 PassWall、Nikki (Mihomo)、OpenClash、HomeProxy、Lucky、Samba4 USB 3.0 NAS（`/mnt/usb`）、ttyd、DDNS、UPnP、WoL、TurboACC。

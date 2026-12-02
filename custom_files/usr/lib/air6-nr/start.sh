@@ -196,6 +196,20 @@ fi
 
 imsi=$(at "AT+CIMI" 5 | grep -E '^[0-9]{14,15}$' | head -n 1)
 plmn=$(printf '%s' "$imsi" | cut -c1-5)
+
+# 0. Drop a UE-pinned APN profile left behind by a different SIM before doing anything else,
+#    so the carrier table below (and the SIM database) take over cleanly after a SIM swap.
+pinned_imsi=$(uci -q get network.wan.user_apn_imsi || true)
+if [ -n "$pinned_imsi" ] && [ -n "$imsi" ] && [ "$pinned_imsi" != "$imsi" ]; then
+    uci -q delete network.wan.user_apn
+    uci -q delete network.wan.user_username
+    uci -q delete network.wan.user_password
+    uci -q delete network.wan.user_auth
+    uci -q delete network.wan.user_apn_imsi
+    uci -q commit network
+    log "dropped pinned APN profile of previous SIM ($pinned_imsi)"
+fi
+
 case "$plmn" in
     46000|46002|46004|46007|46008|46013|46020)
         carrier=CMCC; sbp=1; apn=cmnet; auth=0; user=""; pass="" ;;
@@ -207,9 +221,31 @@ case "$plmn" in
         carrier=CT;   sbp=3; apn=ctnet; auth=3; user="ctnet@mycdma.cn"; pass="vnet.mobi" ;;
     44020*)
         carrier=SBK;  sbp=50; apn=""; auth=0; user=""; pass="" ;;
+    44051)
+        # UQ mobile / au (KDDI). The SIM database ships the MVNO row "unod.au-net.ne.jp"
+        # (PAP + a per-contract password) which UQ retail SIMs reject with
+        # error 1315361 (0x141221); the official retail profile is uqmobile.jp + CHAP.
+        carrier=UQ;   sbp=0; apn=uqmobile.jp; auth=3; user="uq@uqmobile.jp"; pass="uq" ;;
     *)
         carrier=GLOBAL; sbp=0; apn=""; auth=0; user=""; pass="" ;;
 esac
+
+# 1a. User-defined APN profile set from LuCI (user_apn / user_username / user_password / user_auth).
+# This always wins over the built-in carrier table above and over the SIM database below, so any
+# MVNO can be brought up from the web UI without patching this script. The profile is scoped to
+# the IMSI it was saved on, so swapping SIM cards falls back to the built-in table.
+user_apn=$(uci -q get network.wan.user_apn || true)
+user_apn_imsi=$(uci -q get network.wan.user_apn_imsi || true)
+if [ -n "$user_apn" ] && { [ -z "$user_apn_imsi" ] || [ "$user_apn_imsi" = "$imsi" ]; }; then
+    apn="$user_apn"
+    user=$(uci -q get network.wan.user_username || true)
+    pass=$(uci -q get network.wan.user_password || true)
+    auth=$(uci -q get network.wan.user_auth || true)
+    case "$auth" in 0|1|2|3) ;; *) auth=0 ;; esac
+    carrier=CUSTOM
+else
+    user_apn=""
+fi
 
 sync_carrier_epbseh() {
     # Dynamically query live MD800 AT+EPBSEH=? capability (8-NR n1/n3/n8/n28/n41/n77/n78/n79 + 6-LTE B1/B3/B8/B28/B41/B42)
@@ -254,7 +290,8 @@ case "$plmn" in
 esac
 
 # For non-mainland carriers, query /etc/default_apn.json via ql_datacall
-if [ "$carrier" = "GLOBAL" ] || [ "$carrier" = "SBK" ]; then
+# (skipped entirely when the user pinned an APN profile in the UI)
+if [ -z "$user_apn" ] && { [ "$carrier" = "GLOBAL" ] || [ "$carrier" = "SBK" ]; }; then
     db_row=$(lookup_sim_db_apn || true)
     if [ -n "$db_row" ]; then
         IFS='|' read -r db_apn db_auth db_user db_pass _ _ <<EOF
@@ -298,9 +335,9 @@ user_roam=$(uci -q get network.wan.user_dataroaming || uci -q get network.wan.da
 wan_iptype=$(uci -q get network.wan.user_iptype 2>/dev/null || echo "3")
 case "$wan_iptype" in 1|2|3) ;; *) wan_iptype="3" ;; esac
 manual_imsi=$(uci -q get network.wan.manual_apn_imsi || true)
-if [ -n "$manual_imsi" ] && [ "$manual_imsi" = "$imsi" ]; then
+if [ -n "$manual_imsi" ] && [ "$manual_imsi" = "$imsi" ] && [ -n "$(uci -q get network.wan.apn || true)" ]; then
     apn=$(uci -q get network.wan.apn || true)
-    if [ "$(uci -q get network.wan.dataroaming || true)" != "$user_roam" ] || [ "$(uci -q get network.wan.iptype || true)" != "$wan_iptype" ]; then
+    if [ "$(uci -q get network.wan.dataroaming || true)" != "$user_roam" ] || [ "$(uci -q get network.wan.iptype || true)" != "$wan_iptype" ] || [ "$(uci -q get network.wan.auto_conf || true)" != "0" ]; then
         uci set network.wan.dataroaming="$user_roam"
         uci set network.wan.iptype="$wan_iptype"
         uci set network.wan.iaiptype="$wan_iptype"
@@ -309,6 +346,7 @@ if [ -n "$manual_imsi" ] && [ "$manual_imsi" = "$imsi" ]; then
         uci set network.wan.delegate='0'
         uci set network.wan.mode='1'
         uci set network.wan.ql_monitor='0'
+        uci set network.wan.auto_conf='0'
         uci commit network
     fi
     log "preserving user custom APN ($apn) & dataroaming=$user_roam iptype=$wan_iptype for IMSI $imsi"
@@ -319,9 +357,11 @@ else
     cur_apn=$(uci -q get network.wan.apn || true)
     cur_plmn=$(uci -q get network.wan.plmn || true)
     cur_auth=$(uci -q get network.wan.auth || true)
+    cur_user=$(uci -q get network.wan.username || true)
+    cur_pass=$(uci -q get network.wan.password || true)
     cur_roam=$(uci -q get network.wan.dataroaming || true)
     cur_iptype=$(uci -q get network.wan.iptype || true)
-    if [ "$sim_changed" = "1" ] || [ "$cur_apn" != "$apn" ] || [ "$cur_plmn" != "$plmn" ] || [ "$cur_auth" != "$auth" ] || [ "$cur_roam" != "$user_roam" ] || [ "$cur_iptype" != "$wan_iptype" ]; then
+    if [ "$sim_changed" = "1" ] || [ "$cur_apn" != "$apn" ] || [ "$cur_plmn" != "$plmn" ] || [ "$cur_auth" != "$auth" ] || [ "$cur_user" != "$user" ] || [ "$cur_pass" != "$pass" ] || [ "$cur_roam" != "$user_roam" ] || [ "$cur_iptype" != "$wan_iptype" ]; then
         uci set network.wan.proto='ql_datacall'
         uci set network.wan.device='ccmni'
         uci set network.wan.apn="$apn"
@@ -340,7 +380,12 @@ else
         uci set network.wan.dataroaming="$user_roam"
         uci set network.wan.mtu='1500'
         uci set network.wan.peerdns='1'
-        uci set network.wan.auto_conf='1'
+        # UQ/au and user-pinned MVNO profiles must never be re-provisioned from the SIM
+        # database, otherwise ql_datacall rewrites them with the wrong "unod.au-net.ne.jp" row.
+        case "$carrier" in
+            UQ|CUSTOM) uci set network.wan.auto_conf='0' ;;
+            *)         uci set network.wan.auto_conf='1' ;;
+        esac
         uci set network.wan.auto='0'
         uci commit network
         [ -n "$apn" ] && timeout -s KILL 5 mipc_wan_cli --apn_ia_set "$apn" >/dev/null 2>&1 || true

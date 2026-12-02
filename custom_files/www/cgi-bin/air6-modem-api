@@ -843,6 +843,9 @@ local function collect_modem_cached(force)
 			iccid = "",
 			imsi = "",
 			apn = "自动匹配",
+			apnUser = "",
+			apnAuth = "0",
+			apnPinned = false,
 			pdpType = "IPV4V6",
 			sbpId = 0,
 			drdiSet = 8,
@@ -1207,6 +1210,8 @@ local function collect_modem_cached(force)
 	local cgd = at_cmd("AT+CGDCONT?")
 	local u_wan = uci_mod.cursor()
 	local uci_apn = trim(u_wan:get("network", "wan", "apn") or "")
+	local uci_apn_user = trim(u_wan:get("network", "wan", "user_username") or u_wan:get("network", "wan", "username") or "")
+	local uci_apn_auth = trim(u_wan:get("network", "wan", "user_auth") or u_wan:get("network", "wan", "auth") or "0")
 	local uci_roam_pref = trim(u_wan:get("network", "wan", "user_dataroaming") or u_wan:get("network", "wan", "dataroaming") or "")
 	local data_roaming_on = (uci_roam_pref ~= "0")
 	local pdp_type, apn_val = nil, nil
@@ -1326,6 +1331,9 @@ local function collect_modem_cached(force)
 		iccid = iccid,
 		imsi = imsi,
 		apn = apn_val or "cmnet",
+		apnUser = uci_apn_user,
+		apnAuth = uci_apn_auth,
+		apnPinned = (uci_apn ~= "" and (trim(u_wan:get("network", "wan", "user_apn") or "") ~= "")),
 		pdpType = pdp_type or "IPV4V6",
 		sbpId = sbp_id,
 		drdiSet = tonumber(set_idx) or 8,
@@ -6978,6 +6986,14 @@ elseif action == "set_mobile" then
 		if body.auto == true or raw_apn == "" or raw_apn:lower() == "auto" or raw_apn == "自动" or raw_apn == "自动匹配" then
 			if u:get("network", "wan") then
 				u:delete("network", "wan", "manual_apn_imsi")
+				u:delete("network", "wan", "user_apn")
+				u:delete("network", "wan", "user_username")
+				u:delete("network", "wan", "user_password")
+				u:delete("network", "wan", "user_auth")
+				u:delete("network", "wan", "user_apn_imsi")
+				u:set("network", "wan", "auth", "0")
+				u:set("network", "wan", "username", "")
+				u:set("network", "wan", "password", "")
 				u:set("network", "wan", "auto_conf", "1")
 				u:commit("network")
 			end
@@ -6986,20 +7002,57 @@ elseif action == "set_mobile" then
 			send_json(200, { ok = true, message = "已恢复多网全自动 APN 匹配模式（移动/联通/电信/广电/国际卡插卡即自动拨号）" })
 			os.exit(0)
 		end
-		local apn = raw_apn:gsub("[^%w%.%-%_]", "")
+		local apn = raw_apn:gsub("[^%w%.%-%_]", ""):sub(1, 100)
 		if apn == "" then
 			send_json(400, { ok = false, error = "APN 接入点名称格式无效（留空或填 auto 可恢复全自动匹配）" })
 			os.exit(0)
 		end
 		local iptype = (pdp == "IP" and "1") or (pdp == "IPV6" and "2") or "3"
+
+		-- Optional APN authentication (needed by MVNOs that reject the SIM-database
+		-- defaults, e.g. UQ mobile / au: uqmobile.jp + uq@uqmobile.jp + CHAP).
+		-- authType accepts 0/1/2/3 or NONE/PAP/CHAP/PAPCHAP.
+		local apn_user = trim(tostring(body.username or "")):gsub("[%c]", ""):sub(1, 100)
+		local apn_pass = tostring(body.password or ""):gsub("[%c]", ""):sub(1, 100)
+		local auth_raw = trim(tostring(body.authType or "")):upper():gsub("[^%w/]", "")
+		local auth_names = { NONE = "0", PAP = "1", CHAP = "2", PAPCHAP = "3", ["PAP/CHAP"] = "3" }
+		local apn_auth = auth_names[auth_raw] or auth_raw
+		if apn_auth ~= "1" and apn_auth ~= "2" and apn_auth ~= "3" then
+			apn_auth = "0"
+		end
+		-- A username without an explicit method almost always means CHAP-OR-PAP in the field
+		if apn_user ~= "" and apn_auth == "0" then
+			apn_auth = "3"
+		end
+
 		local cur_imsi = trim(at_cmd("AT+CIMI")):match("(%d%d%d%d%d%d%d%d%d%d%d%d%d%d+)") or ""
+		local cur_auth_uci = trim(u:get("network", "wan", "auth") or ""):sub(1, 1)
 		if u:get("network", "wan") then
+			-- Keep the previously saved password when the page submits an empty field,
+			-- so re-saving only the APN name does not wipe the CHAP secret.
+			if apn_pass == "" and apn_user ~= "" and cur_auth_uci ~= "0" then
+				apn_pass = trim(u:get("network", "wan", "password") or "")
+			end
 			u:set("network", "wan", "apn", apn)
 			u:set("network", "wan", "iaapn", apn)
 			u:set("network", "wan", "iptype", iptype)
-			u:set("network", "wan", "auth", "0")
-			u:set("network", "wan", "username", "")
-			u:set("network", "wan", "password", "")
+			u:set("network", "wan", "iaiptype", iptype)
+			u:set("network", "wan", "roamingtype", iptype)
+			u:set("network", "wan", "iaroamingtype", iptype)
+			u:set("network", "wan", "auth", apn_auth)
+			u:set("network", "wan", "username", apn_user)
+			u:set("network", "wan", "password", apn_pass)
+			-- Pin the profile so start.sh keeps it across reboots and SIM re-inserts
+			u:set("network", "wan", "user_apn", apn)
+			u:set("network", "wan", "user_username", apn_user)
+			u:set("network", "wan", "user_password", apn_pass)
+			u:set("network", "wan", "user_auth", apn_auth)
+			u:set("network", "wan", "user_iptype", iptype)
+			if cur_imsi ~= "" then
+				u:set("network", "wan", "user_apn_imsi", cur_imsi)
+			end
+			-- Never let ql_datacall re-provision this APN from the SIM database
+			u:set("network", "wan", "auto_conf", "0")
 			if cur_imsi ~= "" then
 				u:set("network", "wan", "manual_apn_imsi", cur_imsi)
 			end
@@ -7016,7 +7069,10 @@ elseif action == "set_mobile" then
 		os.execute("ifup wan >/dev/null 2>&1 &")
 		local m = collect_modem_cached(true)
 		if cgd_resp:find("OK", 1, true) or m.apn == apn then
-			send_json(200, { ok = true, message = string.format("自定义 APN 已生效：%s (%s)；若日后更换其他 SIM 卡将自动恢复多网智能匹配", apn, pdp) })
+			local auth_label = ({ ["0"] = "无认证", ["1"] = "PAP", ["2"] = "CHAP", ["3"] = "PAP/CHAP" })[apn_auth] or apn_auth
+			local profile = apn_user ~= "" and string.format("%s · %s · %s", apn, apn_user, auth_label)
+				or string.format("%s · %s", apn, auth_label)
+			send_json(200, { ok = true, message = string.format("自定义 APN 已生效：%s (%s)；若日后更换其他 SIM 卡将自动恢复多网智能匹配", profile, pdp) })
 		else
 			send_json(500, { ok = false, error = "基带拒绝写入该 APN 参数" })
 		end
@@ -8114,6 +8170,12 @@ elseif action == "system_action" or action == "system_maint" then
 		end
 		u:delete("network", "wan", "manual_apn_imsi")
 		u:delete("network", "wan", "user_dataroaming")
+		u:delete("network", "wan", "user_apn")
+		u:delete("network", "wan", "user_username")
+		u:delete("network", "wan", "user_password")
+		u:delete("network", "wan", "user_auth")
+		u:delete("network", "wan", "user_iptype")
+		u:delete("network", "wan", "user_apn_imsi")
 		u:set("network", "wan", "proto", "ql_datacall")
 		u:set("network", "wan", "device", "ccmni")
 		u:set("network", "wan", "apn", "")
