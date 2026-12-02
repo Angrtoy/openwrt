@@ -270,7 +270,7 @@ function RF_LOCK.verify_ubus_root_login(pwd)
 end
 
 function RF_LOCK.is_ubus_root_session_valid(sname)
-	if type(sname) ~= "string" or #sname < 16 or #sname > 64 or not sname:match("^[0-9a-fA-F]+$") then
+	if type(sname) ~= "string" or #sname < 16 or #sname > 64 or not sname:match("^[0-9a-fA-F]+$") or sname:match("^0+$") then
 		return false
 	end
 	local out = sys.exec("ubus call session get '{\"ubus_rpc_session\":\"" .. sname .. "\"}' 2>/dev/null") or ""
@@ -289,6 +289,12 @@ local function is_web_session_valid()
 		if type(entry) == "table" and entry.pwdHash == cur_key and (tonumber(entry.exp) or 0) > os.time() then
 			return true
 		end
+	end
+	local auth_hdr = trim(os.getenv("HTTP_AUTHORIZATION") or "")
+	local bearer_ubus = auth_hdr:match("^[Bb][Ee][Aa][Rr][Ee][Rr]%s+([0-9a-fA-F]+)$")
+		or auth_hdr:match("^[Uu][Bb][Uu][Ss]%s+([0-9a-fA-F]+)$")
+	if bearer_ubus and #bearer_ubus >= 16 and #bearer_ubus <= 64 and RF_LOCK.is_ubus_root_session_valid(bearer_ubus) then
+		return true
 	end
 	local hdr_ubus = trim(os.getenv("HTTP_X_UBUS_SESSION") or "")
 	if hdr_ubus ~= "" and RF_LOCK.is_ubus_root_session_valid(hdr_ubus) then
@@ -7827,7 +7833,7 @@ elseif action == "sms_action" then
 		send_json(400, { ok = false, error = "未知短信操作" })
 	end
 
-elseif action == "run_at" then
+elseif action == "run_at" or action == "at_cmd" then
 	local cmd = trim(body.cmd or "")
 	if cmd == "" or #cmd > 160 or cmd:find("[%c]") then
 		send_json(400, { ok = false, error = "指令格式不合法" })

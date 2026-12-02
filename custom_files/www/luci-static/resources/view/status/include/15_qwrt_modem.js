@@ -1,6 +1,15 @@
 'use strict';
 'require baseclass';
 'require request';
+'require rpc';
+
+function authHeaders(extra) {
+	var h = Object.assign({}, extra || {});
+	var sid = (rpc && typeof rpc.getSessionID === 'function') ? rpc.getSessionID() : ((window.L && L.env && L.env.sessionid) || '');
+	if (sid && !/^0+$/.test(sid))
+		h['Authorization'] = 'Bearer ' + sid;
+	return h;
+}
 
 var DYN_MAP = {
 	'已注册 (本地网络)': 'Registered (Home)',
@@ -80,7 +89,10 @@ return baseclass.extend({
 	title: _('5G SA Cellular Network'),
 
 	load: function() {
-		return request.get('/cgi-bin/air6-modem-api?action=telemetry', { timeout: 4000 }).then(function(res) {
+		return request.get('/cgi-bin/air6-modem-api?action=telemetry', {
+			timeout: 4000,
+			headers: authHeaders()
+		}).then(function(res) {
 			try { return res.json(); } catch (e) { return {}; }
 		}).catch(function() { return {}; });
 	},

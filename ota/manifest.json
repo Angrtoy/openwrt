@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "Angrtoy/openwrt",
-  "releaseTag": "v26.12.04",
-  "version": "26.12.04",
-  "buildCode": 2026120201,
-  "releasedAt": "2026-12-02 06:05",
+  "releaseTag": "v26.12.05",
+  "version": "26.12.05",
+  "buildCode": 2026120202,
+  "releasedAt": "2026-12-02 18:14",
   "kernel": "6.18.65",
   "theme": "aurora",
   "languages": [
@@ -19,52 +19,49 @@
     "https://gh-proxy.com/"
   ],
   "title": {
-    "zh": "SoftBank Air6 OpenWrt v26.12.04（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
-    "en": "SoftBank Air6 OpenWrt v26.12.04 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
-    "ja": "SoftBank Air6 OpenWrt v26.12.04（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
+    "zh": "SoftBank Air6 OpenWrt v26.12.05（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
+    "en": "SoftBank Air6 OpenWrt v26.12.05 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
+    "ja": "SoftBank Air6 OpenWrt v26.12.05（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
   },
   "changelog": {
     "zh": [
-      "【核心修复：n41 全频段 TX 频率轴（2496–2690 MHz）+ n78 TX 3×49 PA 结构校准】修正 apply-cal-native 将原厂软银 B41（2535–2655 MHz）按真实 3×49 PA 模式结构体精准映射到 n41 全频段 2496–2690 MHz 发射轴，并彻底修复旧版 derive_tx() 破坏 n78 PA 档位标签的问题；verify-cal-native 同步校验发射轴与 PA 标签并自动自愈",
-      "【5G 直播/视频防卡顿补强（QUIC MTU 1420 + 向下 MSS 1360 + DNS CDN 解锁）】当运营商未下发 MTU（v4_mtu=0 退回 1500B）时自动将活跃 ccmni* 限制为 1420 消除 HTTP/3 QUIC 直播流分片黑洞（保留运营商已下发的 1432 等 MTU 及 LAN 1500B）；双向 MSS 1360 改为 1361-65535 只向下钳制不抬高 VPN 小 MSS；dnsmasq min_cache_ttl 改为 0 防止直播 CDN 边缘节点被锁死",
-      "【优化 n41 百兆主载波开机锚定】将 auto-100MHz 回测驻网等待从 12 秒延长至 20 秒，降低开机附着 n41（504990）超时误回退到 n28 的概率；清理 ip/inet nft-qos 残留表",
-      "【完整保留 v26.12.03 特性】在线 OTA 检查/镜像加速、早期电源红/绿灯与完整原生签名 V86.P56 全频段+CA-218 基带"
+      "【核心修复：设置 OpenWrt 密码后无法读取 5G 基带状态】修复 LuCI sysauth_http Cookie 路径限定在 /cgi-bin/luci/ 且 uhttpd 过滤自定义 X-Ubus-Session 请求头导致的 401 鉴权失败问题；所有 5 个 5G 基带页面（总览卡片、5G 蜂窝概览、锁频锁小区、短信、AT 终端）现自动通过 LuCI rpc.getSessionID() 携带标准 Authorization: Bearer 会话头，后端实时校验有效 root ubus 会话并拦截未登录/伪造请求",
+      "【修复：WebUI AT 终端发送指令不响应】兼容 AT 终端前端发送的 at_cmd 与后端 run_at 指令别名，确保交互式 AT 调试正常工作",
+      "【完整继承 v26.12.04 全部射频与防卡顿增强】包含 n41 全频段 TX（2496–2690 MHz）+ n78 3×49 PA 校准自愈、QUIC MTU 1420 防黑洞、VPN 友好型向下 MSS 1360、dnsmasq min_cache_ttl=0、20 秒 n41 百兆锚定及原生签名 V86.P56 全频段+CA-218 基带"
     ],
     "en": [
-      "Full-Band n41 TX Axis (2496-2690 MHz) & n78 3x49 PA Calibration Fix: upgraded apply-cal-native to interpolate factory B41 (2535-2655 MHz) TX calibration onto the live full-band 2496-2690 MHz n41 axis using the exact 3x49 PA mode layout, fixing n78 PA mode tag corruption with automatic self-healing in verify-cal-native",
-      "5G Video/Live Anti-Stall Hardening: automatically caps broken default 1500B cellular WAN MTU to 1420 to prevent HTTP/3 QUIC fragmentation blackholes (preserving carrier-negotiated MTUs like 1432 and 1500B br-lan), restricts bidirectional MSS 1360 clamp to 1361-65535 (VPN-safe), and sets dnsmasq min_cache_ttl=0 for live CDN agility",
-      "Improved 100 MHz Primary Carrier Boot Anchor: extended auto-100MHz Mode 2 registration window from 12s to 20s to avoid premature fallback to n28, and cleaned both ip/inet nft-qos tables",
-      "Includes all v26.12.03 fixes: WebUI OTA mirror fallback, early boot Power RED/GREEN LED, and native signed V86.P56 full-band + CA-218 modem"
+      "Fix 5G Modem Status Unavailable After Setting OpenWrt Root Password: resolved 401 Unauthorized errors caused by LuCI sysauth_http cookie path (/cgi-bin/luci/) isolation and uhttpd stripping custom X-Ubus-Session headers; all 5 LuCI 5G modem views now send standard Authorization: Bearer <ubus_sid> verified live via ubus session get",
+      "Fix WebUI AT Terminal Action Alias: accepted both at_cmd and run_at POST actions in air6-modem-api so interactive AT terminal commands execute reliably",
+      "Includes all v26.12.04 RF & anti-stall fixes: full-band n41 TX (2496-2690 MHz) & n78 3x49 PA self-healing calibration, QUIC MTU 1420 guard, VPN-safe MSS 1360 clamp, dnsmasq min_cache_ttl=0, 20s 100 MHz boot anchor, and native signed V86.P56 full-band + CA-218 modem"
     ],
     "ja": [
-      "n41 全帯域 TX 周波数軸（2496–2690 MHz）＆ n78 3×49 PA 構造校正修正：apply-cal-native を更新し、純正 B41（2535–2655 MHz）TX 校正を正確な 3×49 PA 構造で n41 全帯域 2496–2690 MHz へ補間するとともに n78 の PA モードタグ破損を修正（verify-cal-native による自動検証・修復対応）",
-      "5G 動画・ライブ配信の途切れ防止強化：キャリア未通知時の 1500B ccmni MTU を自動で 1420 へ制限し HTTP/3 QUIC ブラックホールを解消（1432 等のキャリア指定 MTU と LAN 1500B は維持）、双方向 MSS 1360 クランプを 1361-65535 限定化、dnsmasq min_cache_ttl=0 で CDN 切替を最適化",
-      "100MHz プライマリキャリア起動アンカー改善：auto-100MHz 登録待機を 12 秒→20 秒へ延長し n28 への早期フォールバックを低減、ip/inet nft-qos テーブルを確実に削除",
-      "v26.12.03 の全機能（WebUI OTA、起動時電源赤→緑 LED、ネイティブ署名 V86.P56 全帯域+CA-218 モデム）を継承"
+      "OpenWrt パスワード設定後に 5G モデム状態が取得できない問題を修正：LuCI の sysauth_http Cookie パス制限（/cgi-bin/luci/）および uhttpd のカスタムヘッダ除外による 401 エラーを解消し、全 5 つの 5G モデム画面から標準 Authorization: Bearer <ubus_sid> を送信・ubus セッションで検証するよう修正",
+      "WebUI AT コンソールのコマンド送信を修正：air6-modem-api で at_cmd と run_at の両方を受理するよう統一",
+      "v26.12.04 の全修正（n41 全帯域 TX 2496–2690 MHz ＆ n78 3×49 PA 自動校正、QUIC MTU 1420、VPN 対応 MSS 1360、dnsmasq min_cache_ttl=0、ネイティブ署名 V86.P56 全帯域+CA-218 モデム）を継承"
     ]
   },
   "assets": {
     "slot_a": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.04-slot-a-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/openwrt-air6-k6.18.65-v26.12.04-slot-a-sysupgrade.tar.gz",
-      "size": 95027314,
-      "sha256": "5e026c94db2e891f8ee353a4efc4745880db4a372178df32b6ee0f926dae791b",
+      "filename": "openwrt-air6-k6.18.65-v26.12.05-slot-a-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.05/openwrt-air6-k6.18.65-v26.12.05-slot-a-sysupgrade.tar.gz",
+      "size": 95027788,
+      "sha256": "3e60804aa688bf82adbd2476f1fc388b21b3aab7b1976f4fc965e142cd6151e8",
       "boot_sha256": "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0",
-      "rootfs_sha256": "faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54",
+      "rootfs_sha256": "e07bc8690c8358ff1ec8aadafbb0794a57d40f339eafe2b60ee260b129808178",
       "rootfs_size": 88080384
     },
     "slot_b": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.04-slot-b-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/openwrt-air6-k6.18.65-v26.12.04-slot-b-sysupgrade.tar.gz",
-      "size": 95027313,
-      "sha256": "7e13694093de167648fd3fe50d3cc2f25309287277b2d235362131383f43f990",
+      "filename": "openwrt-air6-k6.18.65-v26.12.05-slot-b-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.05/openwrt-air6-k6.18.65-v26.12.05-slot-b-sysupgrade.tar.gz",
+      "size": 95027785,
+      "sha256": "ba525894ef59fda095a000cd39572408d2358330fb426694ae3313169192b4aa",
       "boot_sha256": "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf",
-      "rootfs_sha256": "faafd07e5eddbda04f79c1dd77c91ed302f41ad2331d18aca88b65ae33875d54",
+      "rootfs_sha256": "e07bc8690c8358ff1ec8aadafbb0794a57d40f339eafe2b60ee260b129808178",
       "rootfs_size": 88080384
     },
     "modem_b": {
       "filename": "md1img_b-v86p56-native-iter9.img.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.04/md1img_b-v86p56-native-iter9.img.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.05/md1img_b-v86p56-native-iter9.img.gz",
       "size": 24036444,
       "sha256": "0e7253a6326bb64774701ea330baa57a8a76ecca224551ea5ce73d8540746784",
       "raw_size": 83886080,

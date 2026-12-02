@@ -2,11 +2,27 @@
 'require view';
 'require dom';
 'require request';
+'require rpc';
 'require ui';
+
+function authHeaders(extra) {
+	var h = Object.assign({}, extra || {});
+	var sid = (rpc && typeof rpc.getSessionID === 'function') ? rpc.getSessionID() : ((window.L && L.env && L.env.sessionid) || '');
+	if (sid && !/^0+$/.test(sid))
+		h['Authorization'] = 'Bearer ' + sid;
+	return h;
+}
+
+function getApi(url, timeoutMs) {
+	return request.get(url, {
+		headers: authHeaders(),
+		timeout: timeoutMs || 15000
+	});
+}
 
 function postApi(payload) {
 	return request.post('/cgi-bin/air6-modem-api', JSON.stringify(payload), {
-		headers: { 'Content-Type': 'application/json' },
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
 		timeout: 30000
 	}).then(function(res) {
 		var d = {};
@@ -25,7 +41,7 @@ function smsPill(text, style) {
 
 return view.extend({
 	load: function() {
-		return request.get('/cgi-bin/air6-modem-api?action=sms_list', { timeout: 15000 })
+		return getApi('/cgi-bin/air6-modem-api?action=sms_list', 15000)
 			.then(function(r) { return r.json(); })
 			.catch(function() { return { messages: [] }; });
 	},
@@ -84,7 +100,7 @@ return view.extend({
 		}
 
 		function reloadList() {
-			return request.get('/cgi-bin/air6-modem-api?action=sms_list', { timeout: 15000 })
+			return getApi('/cgi-bin/air6-modem-api?action=sms_list', 15000)
 				.then(function(r) { return r.json(); })
 				.then(function(d) { renderMessages(d.messages || []); });
 		}

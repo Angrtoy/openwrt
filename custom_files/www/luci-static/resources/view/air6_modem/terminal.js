@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require request';
+'require rpc';
 'require ui';
 
 var QUICK_ATS = [
@@ -14,9 +15,24 @@ var QUICK_ATS = [
 	'AT+EGMR=0,7'
 ];
 
+function authHeaders(extra) {
+	var h = Object.assign({}, extra || {});
+	var sid = (rpc && typeof rpc.getSessionID === 'function') ? rpc.getSessionID() : ((window.L && L.env && L.env.sessionid) || '');
+	if (sid && !/^0+$/.test(sid))
+		h['Authorization'] = 'Bearer ' + sid;
+	return h;
+}
+
+function getApi(url, timeoutMs) {
+	return request.get(url, {
+		headers: authHeaders(),
+		timeout: timeoutMs || 10000
+	});
+}
+
 function postApi(payload) {
 	return request.post('/cgi-bin/air6-modem-api', JSON.stringify(payload), {
-		headers: { 'Content-Type': 'application/json' },
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
 		timeout: 30000
 	}).then(function(res) {
 		var d = {};
@@ -53,7 +69,7 @@ function slotCard(title, sub, active, btnText, onSwitch) {
 
 return view.extend({
 	load: function() {
-		return request.get('/cgi-bin/air6-modem-api?action=telemetry&force=1', { timeout: 10000 })
+		return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000)
 			.then(function(r) { return r.json(); })
 			.catch(function() { return {}; });
 	},

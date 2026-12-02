@@ -2,6 +2,7 @@
 'require view';
 'require dom';
 'require request';
+'require rpc';
 'require ui';
 
 // Genuine hardware-calibrated FullBand 5G NR bands on SoftBank Air6 (DRDI Set 8 · SKY58281 · V86.P56 · CA-232)
@@ -33,9 +34,24 @@ var LOCK_CSS = [
 	'.air6-spill { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:700; }'
 ].join('\n');
 
+function authHeaders(extra) {
+	var h = Object.assign({}, extra || {});
+	var sid = (rpc && typeof rpc.getSessionID === 'function') ? rpc.getSessionID() : ((window.L && L.env && L.env.sessionid) || '');
+	if (sid && !/^0+$/.test(sid))
+		h['Authorization'] = 'Bearer ' + sid;
+	return h;
+}
+
+function getApi(url, timeoutMs) {
+	return request.get(url, {
+		headers: authHeaders(),
+		timeout: timeoutMs || 10000
+	});
+}
+
 function postApi(payload) {
 	return request.post('/cgi-bin/air6-modem-api', JSON.stringify(payload), {
-		headers: { 'Content-Type': 'application/json' },
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
 		timeout: 45000
 	}).then(function(res) {
 		var d = {};
@@ -56,8 +72,8 @@ function rsrpBadge(v) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			request.get('/cgi-bin/air6-modem-api?action=telemetry&force=1', { timeout: 10000 }).then(function(r){ return r.json(); }).catch(function(){ return {}; }),
-			request.get('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', { timeout: 15000 }).then(function(r){ return r.json(); }).catch(function(){ return {}; })
+			getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(r){ return r.json(); }).catch(function(){ return {}; }),
+			getApi('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', 15000).then(function(r){ return r.json(); }).catch(function(){ return {}; })
 		]);
 	},
 
@@ -159,7 +175,7 @@ return view.extend({
 										persist: persistChk.checked
 									}).then(function(r) {
 										ui.addNotification(null, E('p', r.message || _('Locked target cell')), 'info');
-										return request.get('/cgi-bin/air6-modem-api?action=telemetry&force=1').then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+										return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
 									}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 								})
 							}, _('Lock This PCI'))
@@ -275,7 +291,7 @@ return view.extend({
 								persist: persistChk.checked
 							}).then(function(r) {
 								ui.addNotification(null, E('p', r.message || _('Cell lock applied')), 'info');
-								return request.get('/cgi-bin/air6-modem-api?action=telemetry&force=1').then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+								return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
 					}, _('Apply ARFCN / Cell Lock')),
@@ -285,7 +301,7 @@ return view.extend({
 							return postApi({ action: 'set_cell_lock', unlock: true }).then(function(r) {
 								pciInput.value = '';
 								ui.addNotification(null, E('p', r.message || _('Cell lock released; free selection restored')), 'info');
-								return request.get('/cgi-bin/air6-modem-api?action=telemetry&force=1').then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+								return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
 					}, _('Release Cell Lock'))
@@ -299,7 +315,7 @@ return view.extend({
 						E('button', {
 							'class': 'btn cbi-button',
 							'click': ui.createHandlerFn(this, function() {
-								return request.get('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', { timeout: 20000 })
+								return getApi('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', 20000)
 									.then(function(r){ return r.json(); })
 									.then(function(d){ renderScanList(d.scan || {}); });
 							})

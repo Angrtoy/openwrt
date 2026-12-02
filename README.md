@@ -62,7 +62,7 @@
 ### 第一步：SP Flash Tool V6.2124 一键线刷（首次刷机唯一推荐）
 
 1. 前往 [**GitHub Releases 最新版本**](https://github.com/Angrtoy/openwrt/releases/latest) 下载一体化线刷压缩包：
-   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.04.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
+   - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.05.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
    - *也可克隆本仓库后在 Windows 下双击 `一键生成SP线刷包_Windows双击运行.bat`（或运行 `python3 unpack_sp_flash.py`）自动解包生成纯英文路径的线刷目录。*
 2. 将压缩包解压到**纯英文、无空格路径**（例如 `C:\Air6_OpenWrt_SP_Flash`）。
 3. 首次刷机先双击 `1_Install_MTK_Driver.bat` 安装联发科 USB 驱动（**Windows 11 需先关闭“核心隔离 → 内存完整性”并重启电脑**）。
