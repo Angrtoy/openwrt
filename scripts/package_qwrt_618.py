@@ -42,6 +42,40 @@ def gzip_deterministic(src_p: Path, dst_gz: Path, level: int = 6) -> None:
                 shutil.copyfileobj(fin, gzf, length=1048576)
 
 
+def verify_rootfs_sources(rootfs: Path, custom_files: Path, version: str, build_code: int) -> None:
+    unsquashfs = shutil.which("unsquashfs")
+    if not unsquashfs:
+        raise SystemExit("unsquashfs is required to verify the staged rootfs against custom_files")
+
+    metadata = json.loads((custom_files / "etc/air6-ota-version.json").read_text(encoding="utf-8"))
+    if (metadata.get("version"), metadata.get("buildCode")) != (version, build_code):
+        raise SystemExit("custom_files/etc/air6-ota-version.json does not match the requested release")
+
+    mismatched = []
+    for source in sorted(custom_files.rglob("*")):
+        if not source.is_file() or source.name == ".DS_Store":
+            continue
+        name = source.relative_to(custom_files).as_posix()
+        embedded = subprocess.run([unsquashfs, "-cat", str(rootfs), name], capture_output=True)
+        if embedded.returncode != 0 or embedded.stdout != source.read_bytes():
+            mismatched.append(name)
+            continue
+        if source.stat().st_mode & 0o111:
+            entry = subprocess.run([unsquashfs, "-lln", str(rootfs), name], capture_output=True, text=True, check=True)
+            permissions = next((line.split()[0] for line in entry.stdout.splitlines()
+                                if line.rstrip().endswith("squashfs-root/" + name)), "")
+            if len(permissions) < 10 or permissions[3] not in "xs":
+                mismatched.append(f"{name} is not executable in rootfs")
+    if mismatched:
+        raise SystemExit("Rebuild the staged rootfs with the current custom_files:\n  " + "\n  ".join(mismatched))
+
+    late_defaults = subprocess.run(
+        [unsquashfs, "-cat", str(rootfs), "etc/uci-defaults/zzzz-99-air6-qwrt"], capture_output=True
+    )
+    if late_defaults.returncode == 0 and b'[ -f /etc/.air6-ota-preserved-config ] && exit 0' not in late_defaults.stdout:
+        raise SystemExit("Remove the duplicate zzzz-99-air6-qwrt initializer or preserve the OTA owner's settings")
+
+
 def main() -> None:
     tz8 = timezone(timedelta(hours=8))
     now_dt = datetime.now(tz8)
@@ -62,6 +96,8 @@ def main() -> None:
     for req in [raw_boot_a, raw_boot_b, raw_rootfs]:
         assert req.exists(), f"Missing {req}!"
 
+    verify_rootfs_sources(raw_rootfs, REPO_DIR / "custom_files", args.version, args.build_code)
+
     BOOT_A_SIZE = raw_boot_a.stat().st_size
     BOOT_A_SHA = sha256_path(raw_boot_a)
     BOOT_B_SIZE = raw_boot_b.stat().st_size
@@ -71,7 +107,9 @@ def main() -> None:
 
     assert BOOT_A_SIZE == 33554432
     assert BOOT_B_SIZE == 33554432
-    assert ROOTFS_SIZE <= 117440512 and ROOTFS_SIZE % 65536 == 0
+    max_rootfs_size = (128 - 36) * 1024 * 1024
+    if ROOTFS_SIZE > max_rootfs_size or ROOTFS_SIZE % 65536:
+        raise SystemExit("Rootfs must be 64 KiB aligned and leave 36 MiB for the OTA overlay")
 
     da_sha = sha256_path(REPO_DIR / "tools" / "brom" / "DA_BR_patched.bin")
     assert da_sha == EXPECTED_DA_SHA

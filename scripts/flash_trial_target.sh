@@ -4,6 +4,7 @@
 # 备用槽无损试刷程序 (零触碰当前运行槽位、零触碰当前 /overlay，带 LK + 看门狗 + 倒计时三重自动回滚)
 # ==============================================================================
 set -eu
+set -o pipefail
 
 ASSUME_YES=0
 NO_REBOOT=0
@@ -37,23 +38,27 @@ if ! grep -qx "PARTNAME=misc" /sys/class/block/mmcblk0p1/uevent 2>/dev/null || \
     exit 1
 fi
 
-# Determine ACTIVE_SLOT from actual mounted root= partition FIRST (handles hybrid bootslot=b + root=p26 safely!)
-ACTIVE_SLOT=""
-ROOT_PART=""
-for _tok in $(cat /proc/cmdline 2>/dev/null); do
-    case "$_tok" in
-        root=/dev/mmcblk0p26) ROOT_PART="/dev/mmcblk0p26"; ACTIVE_SLOT="a" ;;
-        root=/dev/mmcblk0p39) ROOT_PART="/dev/mmcblk0p39"; ACTIVE_SLOT="b" ;;
-    esac
-done
-if [ -z "$ACTIVE_SLOT" ]; then
-    for _tok in $(cat /proc/cmdline 2>/dev/null); do
-        case "$_tok" in
-            bootslot=a) ACTIVE_SLOT="a" ;;
-            bootslot=b) ACTIVE_SLOT="b" ;;
-        esac
-    done
-fi
+trial_active_slot() {
+    awk '
+        {
+            for (i = 1; i <= NF; i++) {
+                if ($i == "root=/dev/mmcblk0p26") root_a = 1
+                if ($i == "root=/dev/mmcblk0p39") root_b = 1
+                if ($i == "bootslot=a") boot_a = 1
+                if ($i == "bootslot=b") boot_b = 1
+                if ($i ~ /^bootslot=/ && $i !~ /^bootslot=[ab]$/) bad = 1
+            }
+        }
+        END {
+            if (bad || root_a == root_b || (root_a && boot_b) || (root_b && boot_a)) exit 1
+            print root_a ? "a" : "b"
+        }
+    '
+}
+ACTIVE_SLOT="$(trial_active_slot </proc/cmdline)" || {
+    echo "[FATAL] 无法确定当前根分区，或根分区与引导槽不一致，已中止试刷。" >&2
+    exit 1
+}
 
 case "$ACTIVE_SLOT" in
     a)
@@ -82,10 +87,6 @@ esac
 ROOTFS_EXP_SHA="6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6"
 ROOTFS_SIZE=88080384
 
-if [ -n "$ROOT_PART" ] && [ "$ROOT_PART" = "$TARGET_ROOT_DEV" ]; then
-    echo "[FATAL] 目标分区 $TARGET_ROOT_DEV 正是当前根分区 ($ROOT_PART)，安全拦截！" >&2
-    exit 1
-fi
 if grep -q "^${TARGET_ROOT_DEV} " /proc/mounts; then
     echo "[FATAL] 目标槽位分区 ${TARGET_ROOT_DEV} 当前处于挂载状态，安全中止！" >&2
     exit 1
@@ -123,24 +124,29 @@ stream_gz() {
 }
 
 fast_read_bytes() {
-    dev="$1"; total="$2"
-    mb=$((total / 1048576)); rem=$((total % 1048576))
-    [ "$mb" -gt 0 ] && dd if="$dev" bs=1048576 count="$mb" 2>/dev/null
-    [ "$rem" -gt 0 ] && dd if="$dev" bs=1048576 skip="$mb" count=1 2>/dev/null | head -c "$rem"
+    dd if="$1" bs=1048576 iflag=count_bytes count="$2" 2>/dev/null
 }
 
 echo ""
-echo "=== [1/5] 同步备用槽底层引导与签名基带分区 (仅写入空闲备用槽，当前运行槽 100% 零触碰) ==="
+echo "=== [1/5] 核对目标槽的底层引导与基带分区 ==="
 sync_pair() {
-    src_dev="$1"; dst_dev="$2"; label="$3"
-    if ! grep -q "^${dst_dev} " /proc/mounts; then
-        s_sha="$(sha256sum "$src_dev" | awk '{print $1}')"
-        d_sha="$(sha256sum "$dst_dev" | awk '{print $1}')"
-        if [ "$s_sha" != "$d_sha" ]; then
-            dd if="$src_dev" of="$dst_dev" bs=1048576 conv=fsync 2>/dev/null
-            echo "  [SYNC] $label ($src_dev -> $dst_dev)"
-        fi
+    local src_dev="$1" dst_dev="$2" label="$3" source_hash target_hash check_hash
+    if grep -q "^${dst_dev} " /proc/mounts; then
+        echo "[FATAL] $label 的目标分区已挂载。" >&2
+        return 1
     fi
+    source_hash="$(sha256sum "$src_dev")" && target_hash="$(sha256sum "$dst_dev")" || {
+        echo "[FATAL] $label 的分区校验读取失败。" >&2
+        return 1
+    }
+    [ "${source_hash%% *}" != "${target_hash%% *}" ] || return 0
+    dd if="$src_dev" of="$dst_dev" bs=1048576 conv=fsync 2>/dev/null || return 1
+    check_hash="$(sha256sum "$dst_dev")" || return 1
+    if [ "${source_hash%% *}" != "${check_hash%% *}" ]; then
+        echo "[FATAL] $label 的分区写入读回校验失败。" >&2
+        return 1
+    fi
+    echo "  [SYNC] $label ($src_dev -> $dst_dev)"
 }
 if [ "$TARGET_SLOT" = "b" ]; then
     sync_pair /dev/mmcblk0p7 /dev/mmcblk0p9 mcf1_b
@@ -174,21 +180,10 @@ if [ "$TARGET_SLOT" = "b" ]; then
     sync_pair /dev/mmcblk0p23 /dev/mmcblk0p36 lk_b
     sync_pair /dev/mmcblk0p24 /dev/mmcblk0p37 tee_b
 else
-    sync_pair /dev/mmcblk0p9 /dev/mmcblk0p7 mcf1_a
-    sync_pair /dev/mmcblk0p10 /dev/mmcblk0p8 mcf2_a
-    sync_pair /dev/mmcblk0p27 /dev/mmcblk0p14 connsys_gnss_a
-    sync_pair /dev/mmcblk0p28 /dev/mmcblk0p15 md1img_a
-    sync_pair /dev/mmcblk0p29 /dev/mmcblk0p16 md1dsp_a
-    sync_pair /dev/mmcblk0p30 /dev/mmcblk0p17 spmfw_a
-    sync_pair /dev/mmcblk0p31 /dev/mmcblk0p18 pi_img_a
-    sync_pair /dev/mmcblk0p32 /dev/mmcblk0p19 dpm_a
-    sync_pair /dev/mmcblk0p33 /dev/mmcblk0p20 medmcu_a
-    sync_pair /dev/mmcblk0p34 /dev/mmcblk0p21 sspm_a
-    sync_pair /dev/mmcblk0p35 /dev/mmcblk0p22 mcupm_a
-    sync_pair /dev/mmcblk0p36 /dev/mmcblk0p23 lk_a
-    sync_pair /dev/mmcblk0p37 /dev/mmcblk0p24 tee_a
+    grep -qx 'PARTNAME=md1img_a' /sys/class/block/mmcblk0p15/uevent
+    grep -qx 'PARTNAME=md1dsp_a' /sys/class/block/mmcblk0p16/uevent
+    echo "  [OK] Slot A 保留本槽的底层引导、基带与 DSP 分区"
 fi
-echo "  [OK] 备用槽底层引导链校验通过"
 
 echo ""
 echo "=== [2/5] 写入并回读校验备用槽 RSA-PSS 签名内核 ($TARGET_BOOT_IMG -> $TARGET_BOOT_DEV) ==="

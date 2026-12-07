@@ -78,19 +78,18 @@ stream_gz() {
     fi
 }
 
-BACKUP_DIR="/tmp/air6_factory_backup"
 if [ "$SKIP_BACKUP" != "1" ]; then
     echo ""
     echo "=== [阶段 1/5] 备份本机唯一 IMEI / 校准 / MAC 分区 ==="
-    rm -rf "$BACKUP_DIR"
-    sh "$SCRIPT_DIR/backup_device.sh" "$BACKUP_DIR"
+    backup_parent="$(mktemp -d /tmp/air6_flash_backup.XXXXXX)"
+    sh "$SCRIPT_DIR/backup_device.sh" "$backup_parent/device"
 else
     echo ""
     echo "=== [阶段 1/5] 电脑端已完成本机唯一校准分区备份 ==="
 fi
 
 echo ""
-echo "=== [阶段 2/5] 安全注入 NL06_001 射频继承表与 NLCA_001 满血多载波表 ==="
+echo "=== [阶段 2/5] 保留本机 NL06_001 并准备 NLCA_001 ==="
 TEMP_NV_MNT=""
 NV_ROOT="/mnt/vendor/nvdata"
 NVDATA_DEV="/dev/mmcblk0p4"
@@ -111,9 +110,20 @@ elif ! mount | grep -q " on /mnt/vendor/nvdata "; then
     fi
 fi
 
-if [ -d "$NV_ROOT/md/NVRAM/CALIBRAT" ]; then
-    cp -f "$PKG_DIR/nvdata_patch/NL06_001_patched" "$NV_ROOT/md/NVRAM/CALIBRAT/NL06_001"
-    chmod 644 "$NV_ROOT/md/NVRAM/CALIBRAT/NL06_001"
+CAL_DIR="$NV_ROOT/md/NVRAM/CALIBRAT"
+NL06_SEED="$PKG_DIR/nvdata_patch/NL06_001_patched"
+if [ -d "$CAL_DIR" ] && [ ! -s "$CAL_DIR/NL06_001" ] && [ -f "$NL06_SEED" ] && [ -s "$NL06_SEED" ]; then
+    NL06_TMP=$(mktemp "$CAL_DIR/.NL06_001.XXXXXX")
+    if ! cp "$NL06_SEED" "$NL06_TMP" || ! chmod 644 "$NL06_TMP"; then
+        rm -f "$NL06_TMP"
+        echo "[FATAL] 无法准备 NL06_001 校准种子。" >&2
+        exit 1
+    fi
+    if [ ! -s "$CAL_DIR/NL06_001" ] && ! mv -f "$NL06_TMP" "$CAL_DIR/NL06_001"; then
+        rm -f "$NL06_TMP"
+        exit 1
+    fi
+    rm -f "$NL06_TMP"
 fi
 if [ -d "$NV_ROOT/md/NVRAM/NVD_DATA" ]; then
     cp -f "$PKG_DIR/nvdata_patch/NLCA_001_2cc" "$NV_ROOT/md/NVRAM/NVD_DATA/NLCA_001"
@@ -168,7 +178,8 @@ else
     OFF=268435456
     e2fsck -f -y "$USER_DATA_DEV" >/dev/null 2>&1 || true
     if ! resize2fs -f "$USER_DATA_DEV" 65536 >/dev/null 2>&1; then
-        mkfs.ext4 -F -q -b 4096 -O ^orphan_file -L user_data "$USER_DATA_DEV" 65536
+        echo "[FATAL] user_data 缩容失败，已停止。请检查文件系统和备份。" >&2
+        exit 1
     fi
     MNT_DATA="/tmp/_mnt_data_$$"
     mkdir -p "$MNT_DATA"
@@ -330,6 +341,11 @@ fi
 
 if [ -n "$DEFERRED_ROM_DEV" ]; then
     ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=65536 conv=fsync 2>/dev/null
+    got_rom_sha="$(ram_bb dd if="$DEFERRED_ROM_DEV" bs=65536 count="$((ROOTFS_SIZE / 65536))" 2>/dev/null | ram_bb sha256sum | ram_bb awk '{print $1}')"
+    if [ "$got_rom_sha" != "$ROOTFS_EXP_SHA" ]; then
+        echo "[FATAL] 延后写入的 rootfs 回读不符，保留暂存镜像，未安排重启。" >&2
+        exit 1
+    fi
     ram_bb rm -f "$RAW_ROOTFS_TMP"
 fi
 

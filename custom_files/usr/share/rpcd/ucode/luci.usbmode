@@ -1,0 +1,84 @@
+'use strict';
+
+import { glob, readfile, writefile, mkdir, rmdir, rename, stat } from 'fs';
+import { cursor } from 'uci';
+
+const ROLE='/sys/class/usb_role/11201000.usb-role-switch/role';
+const OCP='/sys/devices/platform/usb_ocp/auto_recover';
+const JOB='/var/run/air6-usb-apply.json';
+const LOCK='/var/run/air6-usb-apply.lock';
+const WORKER='/usr/libexec/air6-usb-apply';
+
+function read(path) {
+	const value=readfile(path);
+	return value==null?null:trim(value);
+}
+
+function status() {
+	const c=cursor(); c.load('usb_mode');
+	let op={state:'idle'}, devices=[], drivers={};
+	try { op=json(readfile(JOB)) || op; } catch(e) {}
+	for (let path in glob('/sys/bus/usb/devices/*/idVendor') || []) {
+		const base=replace(path,/\/idVendor$/,'');
+		if (read(base+'/bDeviceClass')=='09') continue;
+		push(devices,{port:split(base,'/')[-1],vendor:read(path),product_id:read(base+'/idProduct'),product:read(base+'/product') || 'USB 设备',speed:read(base+'/speed')});
+	}
+	for (let name in ['usb_storage','uas','cdc_ether','cdc_ncm','rndis_host','asix','ax88179_178a','r8152'])
+		drivers[name]=length(glob('/sys/module/'+name) || [])>0;
+	const role=read(ROLE), ready=read('/var/run/air6-usb.ready'), gadget='/sys/kernel/config/usb_gadget/air6';
+	const ocp=read(OCP);
+	return {supported:role!=null,combined_apply:true,mode:c.get('usb_mode','config','mode') || 'device',network:c.get('usb_mode','config','network') || 'ecm',
+		role:role || 'unavailable',ready:role!=null && ready==role,udc_state:read('/sys/class/udc/11201000.usb/state'),
+		gadget:read(gadget+'/configs/c.1/strings/0x409/configuration'),usb_network:read('/sys/class/net/usb0/operstate'),
+		bridge:length(glob('/sys/class/net/br-lan/brif/usb0') || [])>0,ocp_present:ocp in ['0','1'],autorecover:ocp,
+		operation:op,devices,drivers,error:role==null?'USB 角色驱动不可用':null};
+}
+
+function queue_apply(request) {
+	const s=status(), mode=request.args.mode, network=request.args.network || s.network;
+	const ocp=request.args.ocp_autorecover ?? '';
+	if (!(mode in ['device','host']) || !(network in ['ecm','rndis']))
+		return {result:false,error:'USB 模式或网络协议无效'};
+	if (!(ocp in ['','0','1'])) return {result:false,error:'过流恢复参数无效'};
+	if (ocp!='' && !s.ocp_present) return {result:false,error:'当前内核未提供过流恢复接口'};
+	if (!s.supported) return {result:false,error:'USB 角色驱动不可用'};
+	if (mode=='host' && s.role=='device' && s.udc_state=='configured')
+		return {result:false,error:'USB 当前连接着电脑。请先拔下 USB 数据线，再切换 Host 模式（该模式输出 5V）。'};
+	if (s.ready && s.role==mode && s.mode==mode && s.network==network && ocp=='')
+		return {result:true,unchanged:true};
+	if (!writefile(JOB+'.new',sprintf('%J',{state:'running',mode,network,started:time()})) || !rename(JOB+'.new',JOB))
+		return {result:false,error:'无法保存 USB 切换任务状态'};
+	const command=WORKER+' '+mode+' '+network+(ocp==''?'':' '+ocp);
+	if (system(command+' </dev/null >/tmp/air6-usb-apply.log 2>&1 &')!=0) {
+		writefile(JOB,sprintf('%J',{state:'failed',error:'无法启动 USB 切换任务'}));
+		return {result:false,error:'无法启动 USB 切换任务'};
+	}
+	return {result:true,pending:true};
+}
+
+function apply(request) {
+	if (!stat(WORKER)) return {result:false,error:'USB 切换任务不可用'};
+	if (!mkdir(LOCK,448)) return {result:false,error:'USB 正在切换，请等待结果'};
+	let result;
+	try { result=queue_apply(request); }
+	catch(e) { result={result:false,error:'无法读取或保存 USB 设置'}; }
+	if (!result.pending) rmdir(LOCK);
+	return result;
+}
+
+function legacy_ocp(request) {
+	const enabled=request.args.enabled;
+	if (!(enabled in ['0','1'])) return {result:false,error:'参数无效'};
+	if (!(read(OCP) in ['0','1'])) return {result:false,error:'当前内核未提供过流恢复接口'};
+	if (!stat(WORKER)) return {result:false,error:'USB 切换任务不可用'};
+	if (!mkdir(LOCK,448)) return {result:false,error:'USB 正在切换，请等待结果'};
+	const rc=system(WORKER+' --ocp-only '+enabled+' </dev/null >/tmp/air6-usb-apply.log 2>&1');
+	rmdir(LOCK);
+	return {result:rc==0,error:rc==0?null:'过流恢复设置未生效'};
+}
+
+return {'luci.usbmode':{
+	status:{call:status},
+	set_mode:{args:{mode:'',network:'',ocp_autorecover:''},call:apply},
+	set_ocp:{args:{enabled:''},call:legacy_ocp},
+}};

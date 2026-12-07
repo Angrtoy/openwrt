@@ -10,30 +10,63 @@
 #  4. Arms LK single-boot TRY=1 + air6-trial-guard (90s health check + 10m rollback timer).
 # ==============================================================================
 set -u
+. /usr/lib/air6-ota-state
 
 VER_FILE="/etc/air6-ota-version.json"
 DEFAULT_MANIFEST="https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json"
 WORK_DIR="/tmp/air6_ota"
-LOCK_DIR="/tmp/air6_ota.lock"
 JOB_FILE="/tmp/air6-ota-job.json"
 LOG_FILE="/tmp/air6-ota.log"
 CACHED_MANIFEST="/tmp/air6-ota-manifest.json"
 
-detect_active_slot() {
-	local _tok
-	for _tok in $(cat /proc/cmdline 2>/dev/null); do
-		case "$_tok" in
-			root=/dev/mmcblk0p26) echo "a"; return 0 ;;
-			root=/dev/mmcblk0p39) echo "b"; return 0 ;;
-		esac
+report_unknown_slot() {
+	ucode -e 'print(sprintf("%J\n", { ok: false, error: "Cannot determine the active Air6 slot from the kernel command line" }));'
+}
+
+report_trial_pending() {
+	ucode -e 'print(sprintf("%J\n", { ok: false, error: "A trial slot is unconfirmed. Confirm it or roll back before another OTA." }));'
+}
+
+verify_seed_path() {
+	local source="$1" dest="$2" child
+	if [ -L "$source" ]; then
+		[ -L "$dest" ] && [ "$(readlink "$source")" = "$(readlink "$dest")" ]
+	elif [ -f "$source" ]; then
+		cmp -s "$source" "$dest"
+	elif [ -d "$source" ]; then
+		[ -d "$dest" ] || return 1
+		for child in "$source"/* "$source"/.[!.]* "$source"/..?*; do
+			[ -e "$child" ] || [ -L "$child" ] || continue
+			verify_seed_path "$child" "$dest/${child##*/}" || return 1
+		done
+	else
+		return 1
+	fi
+}
+
+seed_preserved_config() {
+	local source="$1" target="$2" path script store='wind/sms_store.json'
+	[ -d "$source/config" ] && [ -f "$source/shadow" ] || return 1
+	[ -e "$source/$store" ] || store='wind/sms.db'
+	for path in config shadow passwd group gshadow dropbear rpcd uhttpd.crt uhttpd.key \
+		wind/telephony_state.json wind/call_history.json wind/sms_ref.seq "$store" \
+		openclash/config openclash/China_Mainland_Pro.yaml openclash/air6_sub_meta.json; do
+		[ -e "$source/$path" ] || [ -L "$source/$path" ] || continue
+		mkdir -p -m 0755 "$target/$(dirname "$path")" || return 1
+		cp -a "$source/$path" "$target/$path" &&
+			verify_seed_path "$source/$path" "$target/$path" || return 1
 	done
-	for _tok in $(cat /proc/cmdline 2>/dev/null); do
-		case "$_tok" in
-			bootslot=a) echo "a"; return 0 ;;
-			bootslot=b) echo "b"; return 0 ;;
-		esac
+	# Retrofitted OTA clients can receive older rootfs images containing two
+	# resetting defaults. Let OpenWrt consume safe upper copies on first boot.
+	mkdir -p -m 0755 "$target/uci-defaults" || return 1
+	for script in 99-zz-air6-qwrt zzzz-99-air6-qwrt; do
+		printf '#!/bin/sh\nreturn 0\n' >"$target/uci-defaults/$script" || return 1
+		chmod 0755 "$target/uci-defaults/$script" || return 1
 	done
-	echo "b"
+	if [ -f "$target/config/wireless" ]; then
+		: >"$target/.qwrt_wifi_mlo_v4" || return 1
+	fi
+	: >"$target/.air6-ota-preserved-config"
 }
 
 ota_log() {
@@ -96,12 +129,18 @@ fast_read_bytes() {
 }
 
 cmd_status() {
-	local active_slot target_slot
-	active_slot="$(detect_active_slot)"
-	[ "$active_slot" = "a" ] && target_slot="b" || target_slot="a"
+	local active_slot target_slot pending=0 running=0
+	active_slot="$(detect_active_slot)" || active_slot=""
+	case "$active_slot" in
+		a) target_slot="b" ;;
+		b) target_slot="a" ;;
+		*) target_slot="" ;;
+	esac
+	air6_trial_pending && pending=1
+	air6_slot_busy && running=1
 
-	ucode - "$VER_FILE" "$active_slot" "$target_slot" "$JOB_FILE" "$LOG_FILE" "$CACHED_MANIFEST" <<'UCEOF'
-import { readfile, stat } from 'fs';
+	ucode - "$VER_FILE" "$active_slot" "$target_slot" "$JOB_FILE" "$LOG_FILE" "$CACHED_MANIFEST" "$pending" "$running" <<'UCEOF'
+import { readfile } from 'fs';
 let ver = {};
 try { ver = json(readfile(ARGV[0]) ?? '{}'); } catch (e) {}
 let job = { state: 'idle', progress: 0, message: '', error: '' };
@@ -121,8 +160,8 @@ try {
 	if (length(lines) > 60) lines = slice(lines, length(lines) - 60);
 	log_txt = join('\n', lines);
 } catch (e) {}
-let trial_active = (stat('/etc/air6-trial.conf') != null && stat('/etc/.air6_trial_confirmed') == null);
-let running = (stat('/tmp/air6_ota.lock') != null);
+let trial_active = ARGV[6] == '1';
+let running = ARGV[7] == '1';
 let out = {
 	ok: true,
 	board: trim(readfile('/tmp/sysinfo/board_name') ?? 'softbank,air6'),
@@ -133,11 +172,11 @@ let out = {
 	releasedAt: ver.releasedAt ?? '',
 	repo: ver.repo ?? 'Angrtoy/openwrt',
 	manifestUrl: ver.manifestUrl ?? 'https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json',
-	activeSlot: ARGV[1],
-	targetSlot: ARGV[2],
+	activeSlot: ARGV[1] || null,
+	targetSlot: ARGV[2] || null,
 	modemStatus: trim(readfile('/tmp/air6_n41_status') ?? ''),
 	trialActive: trial_active,
-	upgradeEnabled: true,
+	upgradeEnabled: ARGV[1] != '' && !trial_active && !running,
 	running: running,
 	job: job,
 	log: log_txt,
@@ -148,7 +187,11 @@ UCEOF
 }
 
 cmd_check() {
-	local custom_url="${1:-}" manifest_url tmp_mf mirror_used
+	local custom_url="${1:-}" manifest_url tmp_mf mirror_used active_slot
+	if ! active_slot="$(detect_active_slot)"; then
+		report_unknown_slot
+		return 0
+	fi
 	manifest_url="$custom_url"
 	if [ -z "$manifest_url" ]; then
 		manifest_url="$(ucode -e 'import { readfile } from "fs"; let d={}; try{d=json(readfile(ARGV[0])??"{}");}catch(e){} print(d.manifestUrl||ARGV[1]);' "$VER_FILE" "$DEFAULT_MANIFEST")"
@@ -160,7 +203,7 @@ cmd_check() {
 		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Unable to fetch OTA manifest from GitHub or mirrors" }));'
 		return 0
 	fi
-	if ! ucode - "$tmp_mf" "$VER_FILE" "$CACHED_MANIFEST" "$mirror_used" "$(detect_active_slot)" <<'UCEOF'
+	if ! ucode - "$tmp_mf" "$VER_FILE" "$CACHED_MANIFEST" "$mirror_used" "$active_slot" <<'UCEOF'
 import { readfile, writefile } from 'fs';
 let mf;
 try { mf = json(readfile(ARGV[0])); } catch (e) {
@@ -214,7 +257,12 @@ run_upgrade_worker() {
 	local modem_url modem_sha modem_raw_sz modem_raw_sha dsp_raw_sz dsp_raw_sha
 	local tgz_path extract_dir boot_img rootfs_img got_sha
 
-	trap 'rm -rf "$WORK_DIR" "$LOCK_DIR"' EXIT
+	if air6_trial_pending; then
+		set_job_state "failed" 0 "Trial slot unconfirmed" "Confirm or roll back the trial before OTA"
+		exit 1
+	fi
+	umask 077
+	trap 'rm -rf "$WORK_DIR"' EXIT
 	rm -rf "$WORK_DIR" "$LOG_FILE"
 	mkdir -p "$WORK_DIR"
 
@@ -233,7 +281,11 @@ run_upgrade_worker() {
 		exit 1
 	fi
 
-	active_slot="$(detect_active_slot)"
+	if ! active_slot="$(detect_active_slot)"; then
+		ota_log "FATAL: Cannot determine the active slot"
+		set_job_state "failed" 0 "Active slot unknown" "Refusing to choose a standby partition"
+		exit 1
+	fi
 	if [ "$active_slot" = "a" ]; then
 		target_slot="b"
 		target_boot_dev="/dev/mmcblk0p38"
@@ -359,8 +411,10 @@ UCEOF
 
 	# 5. Flash & readback-verify standby boot partition
 	set_job_state "flashing_boot" 50 "Flashing signed kernel to Slot ${target_slot}..."
-	dd if="$boot_img" of="$target_boot_dev" bs=1048576 conv=fsync 2>/dev/null
-	sync
+	if ! dd if="$boot_img" of="$target_boot_dev" bs=1048576 conv=fsync 2>/dev/null || ! sync; then
+		set_job_state "failed" 50 "Standby boot write failed" "Kernel write or flush failed"
+		exit 1
+	fi
 	got_bsha="$(fast_read_bytes "$target_boot_dev" 33554432 | sha256sum | awk '{print $1}')"
 	if [ "$got_bsha" != "$BOOT_SHA" ]; then
 		ota_log "FATAL: $target_boot_dev readback mismatch ($got_bsha != $BOOT_SHA)"
@@ -372,8 +426,10 @@ UCEOF
 
 	# 6. Flash & readback-verify standby rootfs partition
 	set_job_state "flashing_rootfs" 62 "Flashing RootFS to Slot ${target_slot}..."
-	dd if="$rootfs_img" of="$target_root_dev" bs=65536 conv=fsync 2>/dev/null
-	sync
+	if ! dd if="$rootfs_img" of="$target_root_dev" bs=65536 conv=fsync 2>/dev/null || ! sync; then
+		set_job_state "failed" 62 "Standby rootfs write failed" "RootFS write or flush failed"
+		exit 1
+	fi
 	got_rsha="$(dd if="$target_root_dev" bs=65536 count=$((actual_rsz / 65536)) 2>/dev/null | sha256sum | awk '{print $1}')"
 	if [ "$got_rsha" != "$ROOTFS_SHA" ]; then
 		ota_log "FATAL: $target_root_dev readback mismatch ($got_rsha != $ROOTFS_SHA)"
@@ -394,13 +450,14 @@ UCEOF
 			if fetch_with_mirrors "$MODEM_URL" "$WORK_DIR/md1img_b.img.gz" 180 >/dev/null; then
 				if [ "$(sha256sum "$WORK_DIR/md1img_b.img.gz" | awk '{print $1}')" = "$MODEM_GZ_SHA" ] && \
 				   [ "$(gzip -dc "$WORK_DIR/md1img_b.img.gz" | sha256sum | awk '{print $1}')" = "$MODEM_RAW_SHA" ]; then
-					gzip -dc "$WORK_DIR/md1img_b.img.gz" | dd of=/dev/mmcblk0p28 bs=1048576 conv=fsync 2>/dev/null
-					sync
-					if [ "$(fast_read_bytes /dev/mmcblk0p28 "$MODEM_RAW_SZ" | sha256sum | awk '{print $1}')" = "$MODEM_RAW_SHA" ]; then
-						ota_log "Slot B native modem verified OK ($MODEM_RAW_SHA)"
-					else
-						ota_log "WARN: Slot B modem readback mismatch"
+					if ! gzip -dc "$WORK_DIR/md1img_b.img.gz" | dd of=/dev/mmcblk0p28 bs=1048576 conv=fsync 2>/dev/null ||
+					   ! sync ||
+					   [ "$(fast_read_bytes /dev/mmcblk0p28 "$MODEM_RAW_SZ" | sha256sum | awk '{print $1}')" != "$MODEM_RAW_SHA" ]; then
+						ota_log "FATAL: Slot B modem write or readback failed; standby slot will not be armed"
+						set_job_state "failed" 75 "Slot B modem verification failed" "Standby modem write or readback did not verify"
+						exit 1
 					fi
+					ota_log "Slot B native modem verified OK ($MODEM_RAW_SHA)"
 				fi
 			fi
 			rm -f "$WORK_DIR/md1img_b.img.gz"
@@ -417,38 +474,43 @@ UCEOF
 		exit 1
 	fi
 
-	mkdir -p "$seed_dir/upper/etc/config" "$seed_dir/work"
-	ln -sfn 2 "$seed_dir/.fs_state"
+	if ! mkdir -p "$seed_dir/upper/etc" "$seed_dir/work" || ! chmod 0755 "$seed_dir/upper" "$seed_dir/upper/etc" ||
+	   ! ln -sfn 2 "$seed_dir/.fs_state"; then
+		set_job_state "failed" 85 "Standby overlay setup failed" "Could not create the overlay seed"
+		exit 1
+	fi
 	if [ "$keep_cfg" = "1" ]; then
-		for _cf in network wireless dhcp firewall dropbear system luci turboacc openclash nikki passwall homeproxy lucky samba4 ddns uhttpd air6_led air6_mlo; do
-			[ -f "/etc/config/$_cf" ] && cp -f "/etc/config/$_cf" "$seed_dir/upper/etc/config/$_cf" 2>/dev/null || true
-		done
-		[ -f /etc/shadow ] && cp -f /etc/shadow "$seed_dir/upper/etc/shadow" 2>/dev/null || true
-		[ -d /etc/dropbear ] && cp -a /etc/dropbear "$seed_dir/upper/etc/dropbear" 2>/dev/null || true
-		# Ensure new Aurora + trilingual languages are registered even when keeping config
-		if [ -f "$seed_dir/upper/etc/config/luci" ]; then
-			grep -q "option en " "$seed_dir/upper/etc/config/luci" || sed -i "/config internal 'languages'/a\\
-	option en 'English'\\
-	option ja '日本語 (Japanese)'" "$seed_dir/upper/etc/config/luci" 2>/dev/null || true
+		if ! seed_preserved_config /etc "$seed_dir/upper/etc"; then
+			set_job_state "failed" 85 "Configuration copy did not verify" "The standby slot has not been selected"
+			exit 1
 		fi
 		ota_log "Preserved user configuration into Slot $target_slot overlay"
 	fi
 
-	cat > "$seed_dir/upper/etc/air6-trial.conf" <<EOF
+	if ! cat > "$seed_dir/upper/etc/air6-trial.conf" <<EOF
 ORIG_SLOT='$active_slot'
 TRIAL_SLOT='$target_slot'
 SAVED_BOOTCTRL_HEX='$bootctrl_hex'
 TRIAL_TIMEOUT_SEC='600'
 EOF
-	rm -f "$seed_dir/upper/etc/.air6_trial_confirmed"
+	then
+		set_job_state "failed" 85 "Trial metadata write failed" "The standby slot has not been selected"
+		exit 1
+	fi
 
-	/usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -L rootfs_data -d "$seed_dir" "$ov_img" 9216
-	dd if="$ov_img" of="$target_root_dev" bs=65536 seek=$((actual_rsz / 65536)) conv=fsync 2>/dev/null
-	sync
+	local overlay_sha readback_sha
+	if ! /usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -L rootfs_data -d "$seed_dir" "$ov_img" 9216 ||
+	   ! overlay_sha="$(sha256sum "$ov_img")" ||
+	   ! dd if="$ov_img" of="$target_root_dev" bs=65536 seek=$((actual_rsz / 65536)) conv=fsync 2>/dev/null ||
+	   ! sync; then
+		set_job_state "failed" 85 "Standby overlay write failed" "Overlay build, write or flush failed"
+		exit 1
+	fi
 	local ext4_magic got_rsha2
+	readback_sha="$(dd if="$target_root_dev" bs=65536 skip=$((actual_rsz / 65536)) count=576 2>/dev/null | sha256sum)"
 	ext4_magic="$(hexdump -v -s $((actual_rsz + 1080)) -n 2 -e '1/1 "%02x"' "$target_root_dev")"
 	got_rsha2="$(dd if="$target_root_dev" bs=65536 count=$((actual_rsz / 65536)) 2>/dev/null | sha256sum | awk '{print $1}')"
-	if [ "$ext4_magic" != "53ef" ] || [ "$got_rsha2" != "$ROOTFS_SHA" ]; then
+	if [ "$ext4_magic" != "53ef" ] || [ "$got_rsha2" != "$ROOTFS_SHA" ] || [ "${readback_sha%% *}" != "${overlay_sha%% *}" ]; then
 		ota_log "FATAL: Overlay/RootFS post-check failed (magic=$ext4_magic)"
 		set_job_state "failed" 90 "Overlay check failed" "ext4 magic or rootfs verification failed"
 		exit 1
@@ -459,13 +521,20 @@ EOF
 	set_job_state "arming_slot" 95 "Arming Slot ${target_slot} boot token (LK TRY=1)..."
 	local exp_sub got_sub
 	if [ "$target_slot" = "b" ]; then
-		printf '\016\000\001\000\000\017\001\000\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
 		exp_sub="0e000100000f01000000"
 	else
-		printf '\017\001\000\000\000\016\000\001\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
 		exp_sub="0f010000000e00010000"
 	fi
-	sync
+	if ! {
+		if [ "$target_slot" = "b" ]; then
+			printf '\016\000\001\000\000\017\001\000\000\000'
+		else
+			printf '\017\001\000\000\000\016\000\001\000\000'
+		fi
+	} | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null || ! sync; then
+		set_job_state "failed" 95 "Boot token write failed" "misc write or flush failed"
+		exit 1
+	fi
 	got_sub="$(hexdump -v -s 2060 -n 10 -e '1/1 "%02x"' /dev/mmcblk0p1)"
 	if [ "$got_sub" != "$exp_sub" ]; then
 		ota_log "FATAL: misc token readback mismatch ($got_sub != $exp_sub)"
@@ -473,11 +542,12 @@ EOF
 		exit 1
 	fi
 
-	ota_log "=== OTA v${REMOTE_VER} staged on Slot ${target_slot}; rebooting in 4s ==="
+	if ! air6_queue_reboot "OTA trial on Slot $target_slot"; then
+		set_job_state "failed" 95 "Reboot could not be queued" "Verified trial is staged for the next reboot"
+		exit 1
+	fi
+	ota_log "=== OTA v${REMOTE_VER} staged on Slot ${target_slot}; reboot scheduled ==="
 	set_job_state "rebooting" 100 "Upgrade complete! Rebooting into Slot ${target_slot}..."
-	sleep 4
-	sync
-	ubus call system reboot >/dev/null 2>&1 || /sbin/reboot
 }
 
 cmd_upgrade() {
@@ -490,12 +560,26 @@ cmd_upgrade() {
 		esac
 		shift
 	done
-	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+	if ! detect_active_slot >/dev/null; then
+		report_unknown_slot
+		return 0
+	fi
+	if air6_trial_pending; then
+		report_trial_pending
+		return 0
+	fi
+	if ! air6_lock_slot; then
 		ucode -e 'print(sprintf("%J\n", { ok: false, error: "An OTA upgrade job is already running" }));'
+		return 0
+	fi
+	if air6_trial_pending; then
+		air6_unlock_slot
+		report_trial_pending
 		return 0
 	fi
 	set_job_state "starting" 2 "Starting OTA worker..."
 	( run_upgrade_worker "$keep_cfg" "$force_up" "$custom_url" ) </dev/null >/dev/null 2>&1 &
+	air6_unlock_slot
 	ucode -e 'print(sprintf("%J\n", { ok: true, started: true }));'
 }
 
@@ -508,11 +592,10 @@ cmd_confirm() {
 }
 
 cmd_rollback() {
-	if [ -x /usr/sbin/qwrt-slot-rollback ]; then
-		( sleep 2; /usr/sbin/qwrt-slot-rollback ) </dev/null >/dev/null 2>&1 &
+	if [ -x /usr/sbin/qwrt-slot-rollback ] && /usr/sbin/qwrt-slot-rollback >/dev/null 2>&1; then
 		ucode -e 'print(sprintf("%J\n", { ok: true, rebooting: true }));'
 	else
-		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Rollback tool unavailable" }));'
+		ucode -e 'print(sprintf("%J\n", { ok: false, error: "Rollback could not be verified" }));'
 	fi
 }
 

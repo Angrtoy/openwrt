@@ -1,8 +1,9 @@
 'use strict';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
-import { readfile, popen, mkdir, rmdir, glob } from 'fs';
+import { readfile, popen, mkdir, rmdir, glob, stat } from 'fs';
 import { create } from 'air6.mlo';
+import { create_aps } from 'air6.wifi_aps';
 
 function read(cmd) {
  const p=popen(cmd+' 2>/dev/null','r');if(!p)return '';
@@ -21,23 +22,43 @@ function station_links() {
 }
 function invoke(method,args) {
  const mutating=method!='status',lock='/var/run/air6-mlo.lock';
- if(mutating && !mkdir(lock,448))return {ok:false,error:'Another MLO change is in progress'};
+ if(mutating && !mkdir(lock,448))return {ok:false,error:'Another Wi-Fi change is in progress'};
  let result;
  try {
   const c=cursor();c.load('wireless');c.load('air6_mlo');
+  const bus=connect();
+  const reload=()=>system('(sleep 1; /sbin/wifi reload >/tmp/air6-mlo-reload.log 2>&1) </dev/null >/dev/null 2>&1 &');
   const service=create(c,{
    board:()=>json(readfile('/etc/board.json') || '{}'),
-   hostapd_status:()=>{const b=connect();return b?b.call('hostapd','status',{}):null;},
-   read_iw:()=>({info:read('iw dev air6-mld info'),stations:read('iw dev air6-mld station dump'),station_links:station_links()}),
-   reload:()=>system('(sleep 1; /sbin/wifi reload >/tmp/air6-mlo-reload.log 2>&1) </dev/null >/dev/null 2>&1 &')
+   hostapd_status:()=>bus?bus.call('hostapd','status',{}):null,
+   read_iw:(ifname)=>{
+    const name=ifname=='air6-5g'?'air6-5g':'air6-mld';
+    return {info:read('iw dev '+name+' info'),stations:read('iw dev '+name+' station dump'),
+     station_links:name=='air6-mld'?station_links():{}};
+   },
+   ifname_exists:(ifname)=>ifname=='air6-5g' && !!stat('/sys/class/net/air6-5g'),
+   reload:reload,
   });
-  result=service[method](args || {});
+  const operation=args?.operation;
+  if(method=='status' || (method=='configure' && operation=='save_ap')) {
+   const current=service.status();
+   const standalone=create_aps(c,{
+    wireless_status:()=>bus?bus.call('network.wireless','status',{}):null,
+    ap_status:(ifname)=>bus?bus.call('hostapd.'+ifname,'get_status',{}):null,
+   });
+   if(method=='status') {
+    current.access_points=standalone.status(current.radios,current);
+    result=current;
+   } else result=standalone.save(args,current.radios,current);
+  } else if(method=='configure' && operation=='apply_wifi') {
+   result=reload()==0 ? {ok:true,reloading:true} : {ok:false,error:'Unable to request a Wi-Fi reload'};
+  } else result=service[method](args || {});
  } catch(e) { result={ok:false,error:''+e}; }
  if(mutating)rmdir(lock);
  return result;
 }
 return {'luci.air6mlo':{
  status:{call:()=>invoke('status')},
- configure:{args:{ssid:'',encryption:'sae',key:'',devices:[],modes:{},hidden:false,exclusive:true},call:(r)=>invoke('configure',r.args)},
+ configure:{args:{ssid:'',encryption:'sae',key:'',devices:[],modes:{},hidden:false,exclusive:true,operation:'',band:'',enabled:false},call:(r)=>invoke('configure',r.args)},
  disable:{call:()=>invoke('disable')}
 }};

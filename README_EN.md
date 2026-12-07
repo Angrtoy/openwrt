@@ -32,7 +32,7 @@ This repository provides a turnkey **OpenWrt (Linux 6.18.65)** firmware distribu
   - **End-to-end integrity & automatic rollback**: Verifies SHA-256 checksums for the downloaded archive, extracted kernel/rootfs images, and raw eMMC readback. Preserves router settings in an isolated 36 MiB `rootfs_data` overlay, arms MediaTek LK single-boot `TRY=1`, and enables `air6-trial-guard` (10-minute automatic rollback if unconfirmed).
   - **Automatic Slot B modem sync**: When targeting Slot B with a matching `md1dsp_b`, automatically checks and syncs the native signed `md1img_b` baseband image.
 - **Native RSA-2048 Signed Full-Band 5G Baseband (Zero DRAM Injection)**:
-  - **Slot B (Default)**: Bundles Iteration 9 natively signed `V86.P56` baseband supporting 6 LTE bands (B1/3/5/8/41/42) + 8 NR bands (n1/3/28/41/77/78/79), full `n41` `2496–2690 MHz`, EU Set 2 PA/ETM 100 MHz uplink tuning, and 5G SA Carrier Aggregation (CA-218) with native ROM verification (`verify_rc=0`).
+  - **Slot B (Default)**: Bundles the Iteration 9 natively signed `V86.P56` baseband. The build configures 6 LTE bands (B1/3/8/28/41/42), 8 NR bands (n1/3/8/28/41/77/78/79), the `n41` `2496–2690 MHz` range, and 5G SA CA-218 combinations. Verify registration, bidirectional traffic, and CA activation on the target unit and serving cell.
   - **Slot A (Fallback)**: Preserves the stock signed `V109.P23` modem untouched.
 - **Rich Pre-Installed Suite (in `/rom`)**:
   - Wi-Fi 7 BE19000 (2.4 GHz / 5 GHz / 6 GHz) with MLO support;

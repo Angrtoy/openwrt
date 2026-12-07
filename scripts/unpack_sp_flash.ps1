@@ -67,8 +67,15 @@ Write-Host " 免 Python · 纯英文安全路径防报错 · 4K 对齐 · 原厂
 Write-Host "====================================================================" -ForegroundColor Cyan
 
 $DaDir = Join-Path $OutDir "download_agent"
-if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir -ErrorAction SilentlyContinue }
-New-Item -ItemType Directory -Force -Path $DaDir | Out-Null
+if (Test-Path -LiteralPath $OutDir) {
+    if (-not (Test-Path -LiteralPath $OutDir -PathType Container) -or
+        (Get-ChildItem -LiteralPath $OutDir -Force | Select-Object -First 1)) {
+        throw "输出目录非空或不可用，请选择新的目录: $OutDir"
+    }
+} else {
+    New-Item -ItemType Directory -Path $OutDir | Out-Null
+}
+New-Item -ItemType Directory -Path $DaDir | Out-Null
 
 $Images = @(
     @{ Dst = "misc.bin";          Src = "images\misc.img.gz";              Size = 524288;    Sha = "d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4"; Pad4K = $false },

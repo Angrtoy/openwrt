@@ -1,0 +1,61 @@
+'use strict';
+
+import { readfile, glob, stat } from 'fs';
+import { connect } from 'ubus';
+
+const roots = ['/tmp/air6-bootlogs', '/root/air6-bootlogs'];
+const boot_name = /^boot-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function status() {
+	const u = connect(), folders = [], seen = {};
+	const services = u?.call('service', 'list', { name: 'air6-bootlog' }) || {};
+	for (let root in roots) {
+		for (let path in glob(root + '/boot-*') || []) {
+			const name = split(path, '/')[-1];
+			const record = stat(path + '/system.txt') || stat(path + '/kernel.txt');
+			if (match(name, boot_name) && record && !seen[name]) {
+				seen[name] = true;
+				push(folders, { name, modified: record.mtime });
+			}
+		}
+	}
+	const id = trim(readfile('/proc/sys/kernel/random/boot_id') || '');
+	return {
+		running: !!services['air6-bootlog']?.instances?.instance1?.running,
+		enabled: length(glob('/etc/rc.d/S*air6-bootlog') || []) > 0,
+		folders,
+		current: 'boot-' + id,
+	};
+}
+
+function control(request) {
+	const action = request.args.action;
+	let rc;
+	switch (action) {
+	case 'snapshot': rc = system('/usr/sbin/air6-bootlog --once >/dev/null 2>&1'); break;
+	case 'enable': rc = system('/etc/init.d/air6-bootlog enable && /etc/init.d/air6-bootlog start'); break;
+	case 'disable': rc = system('/etc/init.d/air6-bootlog disable && /etc/init.d/air6-bootlog stop'); break;
+	default: return { result: false, error: 'Invalid log action' };
+	}
+	return { result: rc == 0, error: rc == 0 ? null : 'Log operation incomplete' };
+}
+
+function read(request) {
+	const name = request.args.boot, kind = request.args.kind;
+	if (type(name) != 'string' || !match(name, boot_name) || !(kind in ['kernel', 'system']))
+		return { error: 'Invalid boot record or log type' };
+	for (let root in roots) {
+		const text = readfile(root + '/' + name + '/' + kind + '.txt');
+		if (text != null)
+			return { text };
+	}
+	return { error: 'Log not found' };
+}
+
+return {
+	'luci.air6logs': {
+		status: { call: status },
+		control: { args: { action: '' }, call: control },
+		read: { args: { boot: '', kind: '' }, call: read },
+	},
+};

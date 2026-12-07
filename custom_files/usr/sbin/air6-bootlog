@@ -1,22 +1,56 @@
 #!/bin/sh
-# Flash-safe one-shot boot diagnostic archiver (no respawn, bounded logread -l 400 so logd never leaks RAM)
+# Capture bounded boot logs in RAM and archive crash evidence on mounted storage.
+set -o pipefail
 umask 077
-BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "unknown")
+BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || exit 1
+[ -n "$BOOT" ] || exit 1
 RAM_DIR="/tmp/air6-bootlogs/boot-$BOOT"
-[ -f "$RAM_DIR/.done" ] && exit 0
-mkdir -p "$RAM_DIR" || exit 0
+mkdir -p "$RAM_DIR" || exit 1
+exec 9>"$RAM_DIR/.lock" || exit 1
+flock -xn 9 || exit 1
+[ "$1" = --once ] || [ ! -f "$RAM_DIR/.done" ] || exit 0
 
-dmesg 2>/dev/null | tail -c 262144 > "$RAM_DIR/kernel.txt"
-timeout -s KILL 3 logread -l 400 2>/dev/null > "$RAM_DIR/system.txt" || true
+snapshot_failed=0
+if dmesg 2>/dev/null | tail -c 262144 > "$RAM_DIR/.kernel.tmp" &&
+	mv -f "$RAM_DIR/.kernel.tmp" "$RAM_DIR/kernel.txt"; then
+	:
+else
+	rm -f "$RAM_DIR/.kernel.tmp"
+	snapshot_failed=1
+fi
+
+# procd can launch this one-shot before logd. Retry for a short window.
+system_saved=0
+for attempt in 1 2 3 4 5; do
+	if timeout -s KILL 3 logread -l 400 2>/dev/null > "$RAM_DIR/.system.tmp" &&
+		mv -f "$RAM_DIR/.system.tmp" "$RAM_DIR/system.txt"; then
+		system_saved=1
+		break
+	fi
+	[ "$attempt" -eq 5 ] || sleep 1
+done
+if [ "$system_saved" -ne 1 ]; then
+	rm -f "$RAM_DIR/.system.tmp"
+	snapshot_failed=1
+fi
 
 mkdir -p /sys/fs/pstore 2>/dev/null || true
 grep -q ' /sys/fs/pstore ' /proc/mounts 2>/dev/null || mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
-if ls /sys/fs/pstore/* >/dev/null 2>&1; then
-	DATA_ROOT="/data/air6-bootlogs"
-	grep -qs ' /data ' /proc/mounts || DATA_ROOT="$RAM_DIR"
-	mkdir -p "$DATA_ROOT/pstore-$BOOT" 2>/dev/null || true
-	cp -f /sys/fs/pstore/* "$DATA_ROOT/pstore-$BOOT/" 2>/dev/null || true
-	rm -f /sys/fs/pstore/* 2>/dev/null || true
-fi
+archive="/data/air6-bootlogs/pstore-$BOOT"
+for source in /sys/fs/pstore/*; do
+	[ -f "$source" ] || continue
+	# Keep pstore intact while the persistent volume is unavailable.
+	if ! grep -qs ' /data ' /proc/mounts || ! mkdir -p "$archive"; then
+		snapshot_failed=1
+		break
+	fi
+	target="$archive/${source##*/}"
+	if cp -f "$source" "$target.tmp" && cmp -s "$source" "$target.tmp" &&
+		mv -f "$target.tmp" "$target" && sync && rm -f "$source"; then
+		continue
+	fi
+	rm -f "$target.tmp"
+	snapshot_failed=1
+done
+[ "$snapshot_failed" -eq 0 ] || exit 1
 touch "$RAM_DIR/.done"
-exit 0

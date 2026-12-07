@@ -9,9 +9,9 @@
 #       严禁刷入其它机器（否则会触发 CME ERROR: 6666 基带崩溃循环）！
 # ==============================================================================
 set -eu
+umask 077
 
 BACKUP_DIR="${1:-/tmp/air6_factory_backup_$(date +%Y%m%d_%H%M%S)}"
-mkdir -p "$BACKUP_DIR"
 
 echo "============================================================"
 echo " SoftBank Air6 本机唯一 NVRAM / IMEI / 射频校准备份工具"
@@ -22,6 +22,11 @@ if [ "$(id -u)" != "0" ]; then
     echo "[ERROR] 请使用 root 权限运行此脚本！" >&2
     exit 1
 fi
+if [ -e "$BACKUP_DIR" ]; then
+    echo "[ERROR] 输出目录已存在，请使用新的目录。" >&2
+    exit 1
+fi
+mkdir -m 700 -p "$BACKUP_DIR"
 
 INFO_FILE="$BACKUP_DIR/device_identity_info.txt"
 {
@@ -55,12 +60,25 @@ INFO_FILE="$BACKUP_DIR/device_identity_info.txt"
 dump_gz() {
     part_dev="$1"
     out_name="$2"
-    if [ -b "$part_dev" ]; then
-        echo "-> 正在备份 $part_dev -> $out_name ..."
-        dd if="$part_dev" bs=1048576 2>/dev/null | gzip -c > "$BACKUP_DIR/$out_name"
-    else
-        echo "[WARN] 未找到分区设备 $part_dev，跳过。"
+    sectors="$(cat "/sys/class/block/${part_dev##*/}/size" 2>/dev/null || true)"
+    case "$sectors" in ''|*[!0-9]*) sectors=0 ;; esac
+    if [ ! -b "$part_dev" ] || [ "$sectors" -le 0 ]; then
+        echo "[ERROR] 未找到关键分区 $part_dev 或无法读取其容量。" >&2
+        return 1
     fi
+    echo "-> 正在备份 $part_dev -> $out_name ..."
+    archive="$BACKUP_DIR/.$out_name.partial"
+    read_ok="$BACKUP_DIR/.$out_name.read-ok"
+    # The gzip exit code alone says nothing about the block-device read.
+    (dd if="$part_dev" bs=1048576 && touch "$read_ok") | gzip -c > "$archive"
+    [ -f "$read_ok" ] && gzip -t "$archive" || return 1
+    actual_bytes="$(gzip -dc "$archive" | wc -c)"
+    if [ "$actual_bytes" -ne "$((sectors * 512))" ]; then
+        echo "[ERROR] $part_dev 备份字节数与分区容量不符。" >&2
+        return 1
+    fi
+    rm "$read_ok"
+    mv "$archive" "$BACKUP_DIR/$out_name"
 }
 
 # 核心唯一分区备份:
@@ -81,16 +99,18 @@ dump_gz /dev/mmcblk0p42 qraw_orig.img.gz
 
 if [ -d /mnt/vendor/nvdata/md/NVRAM ]; then
     echo "-> 正在归档挂载态 /mnt/vendor/nvdata/md/NVRAM 文件树 ..."
-    tar -czf "$BACKUP_DIR/nvdata_files_tree.tar.gz" -C /mnt/vendor/nvdata . 2>/dev/null || true
+    tar -czf "$BACKUP_DIR/nvdata_files_tree.tar.gz" -C /mnt/vendor/nvdata .
 fi
 
 if [ -d /mnt/vendor/nvcfg ]; then
-    tar -czf "$BACKUP_DIR/nvcfg_files_tree.tar.gz" -C /mnt/vendor/nvcfg . 2>/dev/null || true
+    tar -czf "$BACKUP_DIR/nvcfg_files_tree.tar.gz" -C /mnt/vendor/nvcfg .
 fi
 
 (
     cd "$BACKUP_DIR"
-    sha256sum ./* > sha256sums.txt 2>/dev/null || true
+    sha256sum ./* > .sha256sums.partial
+    sha256sum -c .sha256sums.partial
+    mv .sha256sums.partial sha256sums.txt
 )
 sync
 

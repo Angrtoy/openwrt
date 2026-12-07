@@ -9,7 +9,7 @@
 # What it unlocks on the router (without touching IMEI or factory RF calibration):
 #   1. Switches onboard SoftBank eSIM (QUIMSLOT=2) -> physical Nano-SIM (QUIMSLOT=1)
 #   2. Clears SoftBank SIMLock (D2A0* + AT+ESMLCK) and 1CC cap (NR11_001)
-#   3. Installs patched CALIBRAT/NL06_001 & NVD_DATA/NLCA_001 if present alongside script
+#   3. Seeds missing CALIBRAT/NL06_001 & NVD_DATA/NLCA_001 without replacing existing records
 #   4. Enables 5G SA 2CC-4CC CA / UL CA / 4x4 MIMO (AT+ESBP) & full-band AT+EPBSEH
 # ==============================================================================
 set -u
@@ -47,23 +47,34 @@ if at "AT+CPIN?" 5 | grep -qE "PH-NET PIN|PH-SP PIN"; then
 fi
 
 echo "=== [3/4] Provisioning NL06_001 & NLCA_001 (if bundled alongside script) ==="
-for cand in "$SCRIPT_DIR/nvram/NL06_001_patched" "$SCRIPT_DIR/../nvram/NL06_001_patched" "$SCRIPT_DIR/../../nvdata_patch/NL06_001_patched"; do
-	if [ -f "$cand" ] && [ -d /mnt/vendor/nvdata/md/NVRAM/CALIBRAT ]; then
-		cp -f "$cand" /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001
-		chmod 644 /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001
-		echo "  -> Installed CALIBRAT/NL06_001 from $cand"
-		break
+seed_missing_nv_record() {
+	local target="$1" name="$2" expected_size="$3" cand tmp
+	[ -d "${target%/*}" ] || return 0
+	if [ -e "$target" ] || [ -L "$target" ]; then
+		echo "  -> Preserved existing ${target##*/}"
+		return 0
 	fi
-done
-for cand in "$SCRIPT_DIR/nvram/NLCA_001_2cc" "$SCRIPT_DIR/../nvram/NLCA_001_2cc" "$SCRIPT_DIR/../../nvdata_patch/NLCA_001_2cc"; do
-	if [ -f "$cand" ] && [ -d /mnt/vendor/nvdata/md/NVRAM/NVD_DATA ]; then
-		cp -f "$cand" /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001
-		chmod 644 /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001
-		echo "  -> Installed NVD_DATA/NLCA_001 from $cand"
-		break
-	fi
-done
-sync
+	for cand in "$SCRIPT_DIR/nvram/$name" "$SCRIPT_DIR/../nvram/$name" "$SCRIPT_DIR/../../nvdata_patch/$name"; do
+		[ -f "$cand" ] && [ "$(wc -c <"$cand")" -eq "$expected_size" ] || continue
+		tmp=$(mktemp "${target%/*}/.${target##*/}.XXXXXX") || return 1
+		if cp "$cand" "$tmp" && cmp -s "$cand" "$tmp" && chmod 644 "$tmp" && ln -T "$tmp" "$target"; then
+			rm -f "$tmp"
+			echo "  -> Installed missing ${target##*/}"
+			return 0
+		fi
+		rm -f "$tmp"
+		if [ -e "$target" ] || [ -L "$target" ]; then
+			echo "  -> Preserved existing ${target##*/}"
+			return 0
+		fi
+		echo "  -> Could not seed missing ${target##*/}" >&2
+		return 1
+	done
+	return 0
+}
+seed_missing_nv_record /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 NL06_001_patched 17380 || exit 1
+seed_missing_nv_record /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001 NLCA_001_2cc 3328 || exit 1
+sync || exit 1
 
 echo "=== [4/4] Enabling 5G SA CA (2CC-4CC) & full-band AT+EPBSEH ==="
 imsi="$(at "AT+CIMI" 5 | grep -E '^[0-9]{14,15}$' | head -n 1 || true)"

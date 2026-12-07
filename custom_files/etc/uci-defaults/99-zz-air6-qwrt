@@ -2,6 +2,9 @@
 # SoftBank Air6 OpenWrt (QWRT R26.11 / Linux 6.18.65) Initializer
 # Preserves MT7531 DSA bridge (lan1 + lan2), Aurora default theme, auto trilingual UI (zh/en/ja), and empty root password!
 
+# The OTA seed has already staged and validated the owner's settings.
+[ -f /etc/.air6-ota-preserved-config ] && exit 0
+
 uci -q batch <<'EOF'
 set system.@system[0].hostname='Air6-OpenWrt'
 set system.@system[0].zonename='Asia/Shanghai'
@@ -31,7 +34,6 @@ set network.wan.ql_monitor='0'
 set air6_led.config.poll_interval='15'
 set dhcp.@dnsmasq[0].cachesize='4096'
 set dhcp.@dnsmasq[0].min_cache_ttl='0'
-set dhcp.@dnsmasq[0].rebind_protection='0'
 set dhcp.@dnsmasq[0].nonegcache='1'
 set dhcp.@dnsmasq[0].strictorder='0'
 set dhcp.@dnsmasq[0].allservers='1'
@@ -73,12 +75,15 @@ uci -q commit air6_led 2>/dev/null || true
 # Plug-and-Play USB 3.0 Samba4 NAS Share (/mnt/usb -> \\192.168.1.1\USB_NAS; strictly isolated from /mnt/vendor/nvdata!)
 mkdir -p /mnt/usb && chmod 755 /mnt/usb
 if [ -f /etc/config/samba4 ]; then
-	if ! uci -q show samba4 | grep -q "name='USB_NAS'"; then
-		sec=$(uci add samba4 sambashare)
-	else
-		sec="@sambashare[0]"
-	fi
-	uci -q batch <<EOF
+	sec=""
+	for candidate in $(uci -q show samba4 | sed -n "s/^samba4\.\([^.=]*\)\.name='USB_NAS'$/\1/p"); do
+		[ "$(uci -q get "samba4.$candidate")" = "sambashare" ] || continue
+		sec="$candidate"
+		break
+	done
+	[ -n "$sec" ] || sec="$(uci -q add samba4 sambashare)"
+	if [ -n "$sec" ]; then
+		uci -q batch <<EOF
 set samba4.@samba[0].workgroup='WORKGROUP'
 set samba4.@samba[0].description='QWRT Air6 Kernel 6.18.65 NAS'
 set samba4.@samba[0].enable_extra_tuning='1'
@@ -90,7 +95,8 @@ set samba4.$sec.guest_ok='yes'
 set samba4.$sec.create_mask='0666'
 set samba4.$sec.dir_mask='0777'
 EOF
-	uci -q commit samba4
+		uci -q commit samba4
+	fi
 fi
 if [ -f /etc/config/ttyd ]; then
 	uci -q set ttyd.@ttyd[0].interface='@lan'

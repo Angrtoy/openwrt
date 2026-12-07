@@ -3,13 +3,51 @@
 # v4: 5GHz-Anchored Dual-Band MLO + IEEE 802.11be RNR Beacon Discovery + Universal 2.4G WPA2-CCMP
 [ "$ACTION" = "add" ] || exit 0
 [ -f /etc/.qwrt_wifi_mlo_v4 ] && exit 0
+[ -f /etc/.air6-ota-preserved-config ] && [ -s /etc/config/wireless ] && exit 0
+
+# mac80211 leaves disabled OpenWrt AP placeholders on a clean boot.
+# Leave every other existing AP configuration under the owner's control.
+has_existing_ap() {
+	local saved sec ssid encryption
+	saved="$(uci -q show wireless 2>/dev/null)" || { [ -s /etc/config/wireless ]; return; }
+	for sec in $(printf '%s\n' "$saved" | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		case "$sec" in
+			default_radio[0-9]*) ;;
+			*) return 0 ;;
+		esac
+		ssid="$(uci -q get "wireless.$sec.ssid")"
+		encryption="$(uci -q get "wireless.$sec.encryption")"
+		[ "$ssid" = "OpenWrt" ] || return 0
+		[ "$encryption" = "none" ] || [ "$encryption" = "owe" ] || return 0
+		[ "$(uci -q get "wireless.$sec.disabled")" = "1" ] || return 0
+		[ -z "$(uci -q get "wireless.$sec.key")" ] || return 0
+	done
+	return 1
+}
+
+apply_factory_wifi() {
+	/sbin/wifi reload >/dev/null 2>&1 || /sbin/wifi up >/dev/null 2>&1 || return 1
+	touch /etc/.qwrt_wifi_initialized /etc/.qwrt_wifi_mlo_v2 /etc/.qwrt_wifi_mlo_v3 /etc/.qwrt_wifi_mlo_v4 || return 1
+	rm -f /etc/.qwrt_wifi_reload_pending
+}
 
 (
 	sleep 2
+	init_lock=/tmp/air6-wifi-defaults.lock
+	mkdir "$init_lock" 2>/dev/null || exit 0
+	trap 'rmdir "$init_lock"' EXIT
+	trap 'exit 1' HUP INT TERM
 	[ -f /etc/.qwrt_wifi_mlo_v4 ] && exit 0
+	[ -f /etc/.air6-ota-preserved-config ] && [ -s /etc/config/wireless ] && exit 0
+	if [ -f /etc/.qwrt_wifi_reload_pending ]; then
+		apply_factory_wifi
+		exit $?
+	fi
+	has_existing_ap && exit 0
 	/bin/board_detect 2>/dev/null || true
 	/sbin/wifi config 2>/dev/null || true
 	grep -q "config wifi-device" /etc/config/wireless 2>/dev/null || exit 0
+	has_existing_ap && exit 0
 
 	r2g=""
 	r5g=""
@@ -111,12 +149,12 @@ EOF
 		uci -q set air6_mlo.config.exclusive='1'
 		uci -q set air6_mlo.config.snapshots='{}'
 		uci -q set air6_mlo.config.iface_snapshots="{\"default_${r2g}\":{\"before\":\"0\",\"applied\":\"1\"},\"default_${r5g}\":{\"before\":\"0\",\"applied\":\"1\"}}"
-		uci -q commit air6_mlo
+		uci -q commit air6_mlo || exit 1
 	fi
 
-	uci -q commit wireless
-	touch /etc/.qwrt_wifi_initialized /etc/.qwrt_wifi_mlo_v2 /etc/.qwrt_wifi_mlo_v3 /etc/.qwrt_wifi_mlo_v4
+	uci -q commit wireless || exit 1
+	touch /etc/.qwrt_wifi_reload_pending || exit 1
 	sync
-	/sbin/wifi reload >/dev/null 2>&1 || /sbin/wifi up >/dev/null 2>&1 || true
+	apply_factory_wifi
 ) </dev/null >/dev/null 2>&1 &
 exit 0

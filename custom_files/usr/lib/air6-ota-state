@@ -1,0 +1,110 @@
+# Shared slot state for the OTA worker, operator controls, and trial guard.
+AIR6_TRANSITION_LOCK=/tmp/air6-ota-transition.lock
+AIR6_REBOOT_PENDING=/tmp/air6-ota-reboot-pending
+AIR6_TRIAL_CONFIG=/etc/air6-trial.conf
+AIR6_TRIAL_CONFIRMED=/etc/.air6_trial_confirmed
+
+parse_active_slot() {
+	awk '
+		{
+			for (i = 1; i <= NF; i++) {
+				if ($i == "root=/dev/mmcblk0p26" || $i == "bootslot=a") slot_a = 1
+				if ($i == "root=/dev/mmcblk0p39" || $i == "bootslot=b") slot_b = 1
+				if ($i ~ /^bootslot=/ && $i != "bootslot=a" && $i != "bootslot=b") invalid_slot = 1
+			}
+		}
+		END {
+			if (invalid_slot || slot_a == slot_b) exit 1
+			print slot_a ? "a" : "b"
+		}
+	'
+}
+
+detect_active_slot() {
+	parse_active_slot </proc/cmdline
+}
+
+air6_trial_pending() {
+	[ -e "$AIR6_TRIAL_CONFIG" ] || [ -L "$AIR6_TRIAL_CONFIG" ]
+}
+
+air6_read_trial() {
+	local fields
+	fields="$(awk -F "'" '
+		$1 == "ORIG_SLOT=" && NF == 3 && $3 == "" && $2 ~ /^[ab]$/ { orig = $2; orig_count++ }
+		$1 == "TRIAL_SLOT=" && NF == 3 && $3 == "" && $2 ~ /^[ab]$/ { trial = $2; trial_count++ }
+		$1 == "TRIAL_TIMEOUT_SEC=" && NF == 3 && $3 == "" && $2 ~ /^[0-9]+$/ && $2 <= 3600 { timeout = $2 }
+		END {
+			if (orig_count != 1 || trial_count != 1 || orig == trial) exit 1
+			print orig, trial, (timeout == "" ? 300 : timeout)
+		}
+	' "$AIR6_TRIAL_CONFIG")" || return 1
+	set -- $fields
+	[ "$#" -eq 3 ] || return 1
+	AIR6_TRIAL_ORIG="$1"
+	AIR6_TRIAL_SLOT="$2"
+	AIR6_TRIAL_TIMEOUT="$3"
+}
+
+air6_reboot_pending() {
+	[ -e "$AIR6_REBOOT_PENDING" ]
+}
+
+air6_lock_slot() {
+	[ ! -d /tmp/air6_ota.lock ] || return 1
+	exec 9>"$AIR6_TRANSITION_LOCK" || return 1
+	if ! flock -w "${1:-0}" 9 || air6_reboot_pending; then
+		exec 9>&-
+		return 1
+	fi
+}
+
+air6_unlock_slot() {
+	exec 9>&-
+}
+
+air6_slot_busy() {
+	air6_reboot_pending || [ -d /tmp/air6_ota.lock ] ||
+		{ [ -e "$AIR6_TRANSITION_LOCK" ] && ! flock -n "$AIR6_TRANSITION_LOCK" /bin/true; }
+}
+
+air6_bootctrl_ready() {
+	local header
+	grep -qx 'PARTNAME=misc' /sys/class/block/mmcblk0p1/uevent 2>/dev/null || return 1
+	header="$(hexdump -v -s 2052 -n 6 -e '1/1 "%02x"' /dev/mmcblk0p1 2>/dev/null)" || return 1
+	[ "$header" = '424341420102' ]
+}
+
+air6_confirmed_token() {
+	case "$1" in
+		a) printf '\017\000\001\000\000\016\000\001\000\000' ;;
+		b) printf '\016\000\001\000\000\017\000\001\000\000' ;;
+		*) return 1 ;;
+	esac
+}
+
+air6_write_confirmed_slot() {
+	local expected actual
+	case "$1" in a|b) ;; *) return 1 ;; esac
+	air6_bootctrl_ready || return 1
+	expected="$(air6_confirmed_token "$1" | hexdump -v -e '1/1 "%02x"')" || return 1
+	[ "${#expected}" -eq 20 ] || return 1
+	air6_confirmed_token "$1" | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null || return 1
+	sync || return 1
+	actual="$(hexdump -v -s 2060 -n 10 -e '1/1 "%02x"' /dev/mmcblk0p1 2>/dev/null)" || return 1
+	[ "$actual" = "$expected" ]
+}
+
+air6_queue_reboot() {
+	printf '%s\n' "$1" >"$AIR6_REBOOT_PENDING" || return 1
+	(
+		# Status is returned to the caller before reboot starts. Keep the marker
+		# for the remainder of this boot unless reboot fails to start.
+		exec 9>&-
+		sleep 3
+		if ! /sbin/reboot; then
+			logger -t air6-ota "Reboot request failed: $1"
+			rm -f "$AIR6_REBOOT_PENDING"
+		fi
+	) </dev/null >/dev/null 2>&1 &
+}

@@ -1,6 +1,5 @@
 #!/bin/sh
-# Air6 Autonomous 5G SA Baseband, PDP Bearer, SIM Hot-Plug & Wi-Fi 7 MLO Self-Healing Watchdog
-# Zero-AT fast path when cellular RX packet counters advance; never locks cells or touches RF RAM tables.
+# Air6 5G baseband, WAN and SIM hot-plug watchdog.
 set -u
 
 LOCK_NR="/tmp/air6-nr-worker.lock"
@@ -8,116 +7,277 @@ LOCK_B3="/tmp/air6-b3-apply.lock"
 STATE_FILE="/tmp/air6-netwatch.state"
 MD_RECOV_CNT_FILE="/data/air6-nr/.md_recover_cnt"
 MD_RECOV_BOOT_FILE="/data/air6-nr/.md_recover_boot"
+AUTO_ANCHOR_FILE="/tmp/air6-auto-100m.active"
+ROAMING_HOLD="/var/run/air6-replay.roaming-hold"
+STORAGE_PENDING="/var/run/air6-replay.storage-pending"
+CELL_POLICY_LOCK="/tmp/air6-cell-policy.lock"
 
 log() { logger -t air6-netwatch "$*"; }
 
-kill_stray_mipc() {
-	local _p
-	for _p in $(ps w 2>/dev/null | awk '/mipc_wan_cli|\/usr\/bin\/atcmd/ && !/awk/ {print $1}'); do
-		[ "$_p" = "$$" ] && continue
-		kill -9 "$_p" 2>/dev/null || true
-	done
+wan_disabled() {
+	[ "$(uci -q get network.wan.disabled 2>/dev/null)" = "1" ]
+}
+
+persistent_manual_lock() {
+	[ "$(uci -q get network.rf_lock.cell_lock_persist 2>/dev/null)" = "1" ] &&
+		[ "$(uci -q get network.rf_lock.lock_source 2>/dev/null)" != "auto_100m" ]
+}
+
+release_auto_anchor() {
+	local expected current locked_freq pci lock_type
+	[ -f "$AUTO_ANCHOR_FILE" ] && ! persistent_manual_lock && ! wan_disabled || return 1
+	read -r expected < "$AUTO_ANCHOR_FILE" || return 1
+	case "$expected" in ''|*[!0-9]*) return 1 ;; esac
+	current="$(read_cell_lock)"
+	case "$current" in
+		0|0,*) rm -f "$AUTO_ANCHOR_FILE"; return 1 ;;
+		1,11,*) locked_freq="$(printf '%s\n' "$current" | cut -d, -f4)" ;;
+		*) return 1 ;;
+	esac
+	case "$locked_freq" in ''|*[!0-9]*) return 1 ;; esac
+	if [ "$locked_freq" != "$expected" ]; then
+		rm -f "$AUTO_ANCHOR_FILE"
+		return 1
+	fi
+	pci="$(printf '%s\n' "$current" | cut -d, -f5)"
+	case "$pci" in ''|-1|65535) ;; *) return 1 ;; esac
+	lock_type="$(printf '%s\n' "$current" | cut -d, -f6)"
+	case "$lock_type" in ''|2) ;; *) return 1 ;; esac
+	! persistent_manual_lock && ! wan_disabled || return 1
+	timeout -s KILL 5 mipc_wan_cli --at_cmd 'AT+EMMCHLCK=0' >/dev/null 2>&1 || true
+	case "$(read_cell_lock)" in 0|0,*) ;; *) return 1 ;; esac
+	rm -f "$AUTO_ANCHOR_FILE"
+}
+
+read_cell_lock() {
+	timeout -s KILL 5 mipc_wan_cli --at_cmd 'AT+EMMCHLCK?' 2>/dev/null |
+		sed -n 's/^[[:space:]]*+EMMCHLCK:[[:space:]]*//p' | tr -d '[:blank:]\r' | head -n 1
+}
+
+wan_roaming_hold() {
+	local preference registration
+	preference="$(uci -q get network.wan.user_dataroaming 2>/dev/null || uci -q get network.wan.dataroaming 2>/dev/null || true)"
+	if [ "$preference" != "0" ]; then
+		rm -f "$ROAMING_HOLD"
+		return 1
+	fi
+	registration="$(timeout -s KILL 5 mipc_wan_cli --show_register_status 2>/dev/null || true)"
+	if printf '%s\n' "$registration" | grep -qw 'REGISTER_STATE_HOME'; then
+		rm -f "$ROAMING_HOLD"
+		return 1
+	fi
+	if printf '%s\n' "$registration" | grep -Eq '(^|[^A-Z_])(REGISTER_STATE_)?ROAMING([^A-Z_]|$)'; then
+		printf '%s\n' "$boot_id" > "$ROAMING_HOLD"
+	fi
+	[ -n "$boot_id" ] && [ "$(cat "$ROAMING_HOLD" 2>/dev/null)" = "$boot_id" ]
 }
 
 get_wan_dev() {
-	local d=""
-	d="$(ubus call network.interface.wan status 2>/dev/null | sed -n 's/.*"l3_device":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-	if [ -z "$d" ]; then
-		for cand in ccmni1 ccmni2 ccmni0; do
-			if ip -4 addr show dev "$cand" 2>/dev/null | grep -q 'inet '; then
-				d="$cand"
-				break
-			fi
-		done
-	fi
-	printf '%s' "$d"
+	ubus call network.interface.wan status 2>/dev/null | sed -n 's/.*"l3_device":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
 }
 
 dns_guard() {
-	local need_dhcp=1 dns_ok=1 resolv_auto="/tmp/resolv.conf.d/resolv.conf.auto"
-	mkdir -p /tmp/resolv.conf.d
-	touch "$resolv_auto"
-	# Strip unreachable IPv6 DNS when LAN IPv6 is disabled and IPv4 DNS exists
-	if [ "$(uci -q get network.lan.ipv6 2>/dev/null)" = "0" ] && \
-	   grep -qE '^nameserver [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$resolv_auto" 2>/dev/null && \
-	   grep -qE '^nameserver [0-9a-fA-F:]+:' "$resolv_auto" 2>/dev/null; then
-		sed -i '/^nameserver [0-9a-fA-F:]*:/d' "$resolv_auto" 2>/dev/null || true
-		killall -HUP dnsmasq 2>/dev/null || true
-	fi
-	if ! grep -qE '^nameserver (223\.5\.5\.5|119\.29\.29\.29)' "$resolv_auto" 2>/dev/null; then
-		printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\n' >> "$resolv_auto"
-		killall -HUP dnsmasq 2>/dev/null || true
-	fi
+	/etc/init.d/dnsmasq enabled >/dev/null 2>&1 || return 0
+	local need_dhcp=0 dns_port listener action now
+	dns_port="$(uci -q get dhcp.@dnsmasq[0].port 2>/dev/null || echo 53)"
+	case "$dns_port" in ''|*[!0-9]*) dns_port=53 ;; esac
 
-	[ "$(uci -q get dhcp.lan.ignore 2>/dev/null)" = "1" ] && need_dhcp=0
-	if ! pidof dnsmasq >/dev/null 2>&1 || ! netstat -lnu 2>/dev/null | grep -Eq ':53[[:space:]]'; then
-		dns_ok=0
-	elif [ "$need_dhcp" -eq 1 ] && ! netstat -lnu 2>/dev/null | grep -Eq ':67[[:space:]]'; then
-		dns_ok=0
+	if [ "$(uci -q get dhcp.lan 2>/dev/null)" = "dhcp" ] &&
+	   [ "$(uci -q get dhcp.lan.interface 2>/dev/null)" = "lan" ] &&
+	   [ "$(uci -q get dhcp.lan.ignore 2>/dev/null)" != "1" ]; then
+		need_dhcp=1
 	fi
-	if [ "$dns_ok" -eq 0 ]; then
-		rm -f /var/etc/dnsmasq.conf.cfg*.* 2>/dev/null || true
-		/etc/init.d/dnsmasq start >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		sleep 1
-		if ! pidof dnsmasq >/dev/null 2>&1 || ! netstat -lnu 2>/dev/null | grep -Eq ':53[[:space:]]'; then
-			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	if ! pidof dnsmasq >/dev/null 2>&1; then
+		action=start
+	else
+		listener="$(netstat -lnu 2>/dev/null)" || return 0
+		if { [ "$dns_port" != "0" ] && ! printf '%s\n' "$listener" | grep -Eq ":$dns_port[[:space:]]"; } ||
+		   { [ "$need_dhcp" -eq 1 ] && ! printf '%s\n' "$listener" | grep -Eq ':67[[:space:]]'; }; then
+			action=restart
+		else
+			return 0
 		fi
-		log "DNS/DHCP guard: dnsmasq was down -> restarted automatically"
+	fi
+	now="$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+	case "$now" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$now" -ge "$dns_retry_at" ] || return 0
+	dns_retry_at=$((now + 120))
+	if /etc/init.d/dnsmasq "$action" >/dev/null 2>&1; then
+		log "DNS guard: requested dnsmasq $action"
+	else
+		log "DNS guard: dnsmasq $action failed"
 	fi
 }
 
-heal_dead_proxy_dns() {
-	if [ "$(uci -q get openclash.config.enable 2>/dev/null)" != "1" ] && \
-	   [ "$(uci -q get nikki.config.enabled 2>/dev/null)" != "1" ] && \
-	   [ "$(uci -q get passwall.@global[0].enabled 2>/dev/null)" != "1" ] && \
-	   ! pidof clash clash_meta mihomo sing-box >/dev/null 2>&1; then
-		if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] && \
-		   uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#'; then
-			log "Detected stranded 127.0.0.1 DNS upstream with proxy stopped; restoring direct DNS"
-			uci -q delete dhcp.@dnsmasq[0].server
-			uci -q set dhcp.@dnsmasq[0].noresolv='0'
-			uci -q commit dhcp
-			/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
-		fi
-	fi
-}
-
-guard_mt7990_and_bridge() {
-	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf ] && echo 0 > /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf 2>/dev/null || true
-	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf 2>/dev/null || true
-	local d cfg_mtu wdev cur_mtu
-	for d in /sys/class/net/air6-mld* /sys/class/net/ap-mld* /sys/class/net/phy*-ap* /sys/class/net/wlan* /sys/class/net/ra*; do
-		[ -e "$d" ] || continue
-		[ -w "$d/brport/multicast_to_unicast" ] && echo 0 > "$d/brport/multicast_to_unicast" 2>/dev/null || true
-		[ -w "$d/brport/hairpin_mode" ] && echo 0 > "$d/brport/hairpin_mode" 2>/dev/null || true
-	done
+guard_cellular_mtu() {
+	local wdev="$1" cfg_mtu cur_mtu
+	case "$wdev" in ccmni[1-7]) ;; *) return 0 ;; esac
 	cfg_mtu="$(uci -q get network.wan.mtu 2>/dev/null || echo 1500)"
 	case "$cfg_mtu" in ''|*[!0-9]*) cfg_mtu=1500 ;; esac
-	wdev="$(get_wan_dev)"
-	if [ "$cfg_mtu" -ge 1500 ] && [ -n "$wdev" ] && [ "$wdev" != "ccmni0" ] && [ -r "/sys/class/net/$wdev/mtu" ]; then
+	if [ "$cfg_mtu" -eq 1500 ] && [ -r "/sys/class/net/$wdev/mtu" ]; then
 		cur_mtu="$(cat "/sys/class/net/$wdev/mtu" 2>/dev/null || echo 0)"
 		case "$cur_mtu" in ''|*[!0-9]*) cur_mtu=0 ;; esac
-		[ "$cur_mtu" -ge 1500 ] && ip link set dev "$wdev" mtu 1420 2>/dev/null || true
+		[ "$cur_mtu" -eq 1500 ] && ip link set dev "$wdev" mtu 1420 2>/dev/null || true
 	fi
 }
 
-last_rx=0
+reap_cell_policy_lock() {
+	local owner
+	if [ ! -d "$CELL_POLICY_LOCK" ]; then
+		ownerless_rounds=0
+	elif [ -f "$CELL_POLICY_LOCK/owner" ]; then
+		ownerless_rounds=0
+		read -r owner < "$CELL_POLICY_LOCK/owner" || return 0
+		case "$owner" in ''|*[!0-9]*) return 0 ;; esac
+		if [ "$owner" -gt 1 ] && ! kill -0 "$owner" 2>/dev/null; then
+			rm -f "$CELL_POLICY_LOCK/owner"
+			rmdir "$CELL_POLICY_LOCK" 2>/dev/null || true
+		fi
+	else
+		ownerless_rounds=$((ownerless_rounds + 1))
+		if [ "$ownerless_rounds" -ge 2 ] && rmdir "$CELL_POLICY_LOCK" 2>/dev/null; then
+			ownerless_rounds=0
+		fi
+	fi
+}
+
+probe_tcp() {
+	local family="$1" dev="$2" endpoint="$3" elapsed rc
+	# Count established TCP connections even if TLS or the HTTP request fails.
+	# A literal address and a strict device binding bypass DNS, proxies and alternate WANs.
+	elapsed="$(curl -q "-$family" --interface "if!$dev" --noproxy '*' --silent \
+		--connect-timeout 2 --max-time 3 --head --output /dev/null \
+		--write-out '%{time_connect}' "https://$endpoint/" 2>/dev/null)" && return 0
+	rc=$?
+	case "$elapsed" in
+		''|0|0.000000) ;;
+		[0-9]*) return 0 ;;
+	esac
+	case "$rc" in 7|28) return 1 ;; *) return 2 ;; esac
+}
+
+probe_family() {
+	local family="$1" dev="$2" addresses protocol tcp_hosts icmp_hosts host probe_unknown=0
+	if [ -z "$dev" ]; then
+		printf 'unconfigured\n'
+		return
+	fi
+	addresses="$(ip "-$family" addr show dev "$dev" scope global 2>/dev/null)" || {
+		printf 'unknown\n'
+		return
+	}
+	case "$family" in
+		4) protocol=inet; tcp_hosts='223.5.5.5 1.12.12.12'; icmp_hosts='223.5.5.5 119.29.29.29' ;;
+		6) protocol=inet6; tcp_hosts='[2400:3200::1] [2400:3200:baba::1]'; icmp_hosts='2400:3200::1 2402:4e00::' ;;
+	esac
+	if ! printf '%s\n' "$addresses" | grep -Ev 'tentative|dadfailed' | grep -q "$protocol "; then
+		printf 'unconfigured\n'
+		return
+	fi
+	for host in $tcp_hosts; do
+		probe_tcp "$family" "$dev" "$host"
+		case "$?" in
+			0) printf 'ok\n'; return ;;
+			2) probe_unknown=1 ;;
+		esac
+	done
+	if command -v ping >/dev/null 2>&1; then
+		for host in $icmp_hosts; do
+			if ping "-$family" -I "$dev" -c 1 -W 2 "$host" >/dev/null 2>&1; then
+				printf 'icmp_only\n'
+				return
+			fi
+		done
+	else
+		probe_unknown=1
+	fi
+	if [ "$probe_unknown" -eq 1 ]; then printf 'unknown\n'; else printf 'failed\n'; fi
+}
+
+recover_wan() (
+	owner=""
+	read -r owner _ < /proc/self/stat || exit 1
+	mkdir "$CELL_POLICY_LOCK" 2>/dev/null || exit 1
+	if ! ( set -C; printf '%s\n' "$owner" > "$CELL_POLICY_LOCK/owner" ) 2>/dev/null; then
+		rmdir "$CELL_POLICY_LOCK" 2>/dev/null || true
+		exit 1
+	fi
+	trap 'rm -f "$CELL_POLICY_LOCK/owner"; rmdir "$CELL_POLICY_LOCK" 2>/dev/null || true' EXIT
+	trap 'exit 1' HUP INT TERM
+	if wan_disabled || [ -d "$LOCK_NR" ] || [ -d "$LOCK_B3" ] ||
+	   ! grep -q 'md1:4' /sys/kernel/ccci/boot 2>/dev/null || [ "$(get_wan_dev)" != "$wdev" ] || wan_roaming_hold; then
+		exit 1
+	fi
+	if release_auto_anchor; then
+		log 'WAN probes failed; released the verified automatic cell anchor'
+	fi
+	if ! wan_disabled && ! wan_roaming_hold; then
+		if ifup wan >/dev/null 2>&1; then
+			log "WAN probes failed (dev=${wdev:-none}); requested netifd ifup"
+		else
+			log "WAN probes failed (dev=${wdev:-none}); netifd ifup failed"
+		fi
+	fi
+	sleep 5
+)
+
+last_wdev=""
 fail_cnt=0
 sim_tick=0
 md_bad_cnt=0
+dns_retry_at=0
+ownerless_rounds=0
+boot_id="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
+provision_completed="/data/air6-nr/$boot_id/completed"
 
 dns_guard
-guard_mt7990_and_bridge
 sleep 25
 while :; do
-	heal_dead_proxy_dns
 	dns_guard
-	guard_mt7990_and_bridge
+	reap_cell_policy_lock
 
-	# Skip WAN checks while boot/SIM provisioning is actively running
-	if [ -d "$LOCK_NR" ] || [ -d "$LOCK_B3" ] || [ ! -f /var/run/air6-replay.completed ]; then
+	# Honor radio-off before any cellular probing, SIM provisioning or recovery.
+	if wan_disabled || [ -d "$LOCK_NR" ] || [ -d "$LOCK_B3" ]; then
 		fail_cnt=0
 		md_bad_cnt=0
+		last_wdev=""
+		sleep 30
+		continue
+	fi
+	if [ ! -f /var/run/air6-replay.completed ]; then
+		if [ -e /tmp/air6-storage.ready ] && [ -n "$boot_id" ] && [ ! -d "$CELL_POLICY_LOCK" ] &&
+		   [ "$(cat "$STORAGE_PENDING" 2>/dev/null)" = "$boot_id" ] &&
+		   mkdir /var/run/air6-replay.late-retry 2>/dev/null; then
+			log 'Storage became ready after boot replay timed out; retrying replay once'
+			/bin/sh /usr/lib/air6-replay-start || log 'Late storage replay retry failed'
+		fi
+		sleep 30
+		continue
+	fi
+
+	wdev="$(get_wan_dev)"
+	case "$wdev" in
+		ccmni[0-7]) ;;
+		*)
+			if [ -n "$wdev" ] || [ "$(uci -q get network.wan.proto 2>/dev/null)" != "ql_datacall" ]; then
+				fail_cnt=0
+				md_bad_cnt=0
+				last_wdev=""
+				sleep 30
+				continue
+			fi
+			;;
+	esac
+	guard_cellular_mtu "$wdev"
+	if [ ! -r /sys/kernel/ccci/boot ]; then
+		md_bad_cnt=0
+		sleep 30
+		continue
+	fi
+	if [ -f "$ROAMING_HOLD" ] && wan_roaming_hold; then
+		fail_cnt=0
+		md_bad_cnt=0
+		printf 'status=roaming_hold ts=%s\n' "$(date '+%H:%M:%S')" > "$STATE_FILE"
 		sleep 30
 		continue
 	fi
@@ -125,15 +285,15 @@ while :; do
 	# Baseband CCCI abnormal state self-healing (e.g. md1:2 after rare WDT/HS1 fault)
 	if ! grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null; then
 		md_bad_cnt=$((md_bad_cnt + 1))
-		kill_stray_mipc
 		printf 'status=md_abnormal md_bad=%s boot=%s ts=%s\n' "$md_bad_cnt" "$(cat /sys/kernel/ccci/boot 2>/dev/null | tr -d '\r\n')" "$(date '+%H:%M:%S')" > "$STATE_FILE"
 		if [ "$md_bad_cnt" -ge 2 ]; then
 			up_sec=$(awk -F. '{print $1}' /proc/uptime 2>/dev/null || echo 0)
 			cur_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
 			prev_boot=$(cat "$MD_RECOV_BOOT_FILE" 2>/dev/null || echo "")
 			rec_cnt=$(cat "$MD_RECOV_CNT_FILE" 2>/dev/null || echo 0)
-			case "$rec_cnt" in [0-9]*) ;; *) rec_cnt=0 ;; esac
-			if [ "$up_sec" -ge 150 ] && [ -n "$cur_boot" ] && [ "$cur_boot" != "$prev_boot" ] && [ "$rec_cnt" -lt 2 ]; then
+			case "$rec_cnt" in ''|*[!0-9]*) rec_cnt=0 ;; esac
+			if [ "$up_sec" -ge 150 ] && [ -n "$cur_boot" ] && [ "$cur_boot" != "$prev_boot" ] &&
+			   [ "$rec_cnt" -lt 2 ] && ! wan_disabled && [ ! -d "$CELL_POLICY_LOCK" ]; then
 				mkdir -p /data/air6-nr
 				printf '%s\n' "$cur_boot" > "$MD_RECOV_BOOT_FILE"
 				printf '%s\n' "$((rec_cnt + 1))" > "$MD_RECOV_CNT_FILE"
@@ -151,104 +311,55 @@ while :; do
 	# Hot-plug SIM guard: if booted without SIM, check every 60s whether SIM was inserted
 	if [ ! -f /var/run/air6-replay.ready ]; then
 		sim_tick=$((sim_tick + 1))
-		if [ $((sim_tick % 2)) -eq 0 ]; then
+		if [ $((sim_tick % 2)) -eq 0 ] && ! wan_disabled; then
 			if timeout -s KILL 5 mipc_wan_cli --show_sim_status 2>/dev/null | grep -qE "COMPLETE_READY|SIM_STATUS_READY"; then
 				log "Hot-plugged SIM detected READY; triggering 5G SA provisioning"
-				AIR6_RUN_SUFFIX="-hotplug" /bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 && \
-					cat /proc/sys/kernel/random/boot_id > /var/run/air6-replay.ready 2>/dev/null || true
+				if [ ! -f "$provision_completed" ] && ! wan_disabled && [ ! -d "$CELL_POLICY_LOCK" ]; then
+					AIR6_RUN_SUFFIX="-hotplug" /bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 || true
+				fi
+				if [ -n "$boot_id" ] && [ -f "$provision_completed" ]; then
+					printf '%s\n' "$boot_id" > /var/run/air6-replay.ready
+				fi
 			fi
 		fi
 		sleep 30
 		continue
 	fi
 
-	# Respect intentional radio-off by user
-	if [ "$(uci -q get network.wan.disabled 2>/dev/null)" = "1" ]; then
+	if [ "$wdev" != "$last_wdev" ]; then
+		last_wdev="$wdev"
 		fail_cnt=0
-		sleep 30
-		continue
 	fi
 
-	wdev="$(get_wan_dev)"
 	cur_rx=0
-	if [ -n "$wdev" ] && [ -r "/sys/class/net/$wdev/statistics/rx_packets" ] && ip -4 addr show dev "$wdev" 2>/dev/null | grep -q 'inet '; then
+	if [ -n "$wdev" ] && [ -r "/sys/class/net/$wdev/statistics/rx_packets" ]; then
 		read -r cur_rx < "/sys/class/net/$wdev/statistics/rx_packets" 2>/dev/null || cur_rx=0
 	fi
+	probe_v4="$(probe_family 4 "$wdev")"
+	probe_v6="$(probe_family 6 "$wdev")"
 
-	# Fast zero-AT path: RX traffic actively flowing -> link is 100% healthy
-	if [ "$cur_rx" -gt "$last_rx" ] && [ "$last_rx" -gt 0 ]; then
-		last_rx="$cur_rx"
+	if [ "$probe_v4" = "ok" ] || [ "$probe_v6" = "ok" ]; then
 		fail_cnt=0
 		[ -f "$MD_RECOV_CNT_FILE" ] && rm -f "$MD_RECOV_CNT_FILE" 2>/dev/null || true
-		printf 'status=healthy dev=%s rx=%s ts=%s\n' "$wdev" "$cur_rx" "$(date '+%H:%M:%S')" > "$STATE_FILE"
-		sleep 30
-		continue
-	fi
-	last_rx="$cur_rx"
-
-	# Idle or no IPv4 -> resilient ICMP check via WAN device (tolerates 5G RRC_IDLE DRX wakeup latency)
-	probe_ok=0
-	if [ -n "$wdev" ]; then
-		for _h in 223.5.5.5 119.29.29.29 114.114.114.114; do
-			if ping -I "$wdev" -c 2 -W 3 "$_h" >/dev/null 2>&1; then
-				probe_ok=1
-				break
-			fi
-		done
-		if [ "$probe_ok" -eq 0 ] && ! ip -4 addr show dev "$wdev" 2>/dev/null | grep -q 'inet '; then
-			for _h6 in 2400:3200::1 2402:4e00::; do
-				if ping -6 -I "$wdev" -c 2 -W 3 "$_h6" >/dev/null 2>&1; then
-					probe_ok=1
-					break
-				fi
-			done
-		fi
-	fi
-
-	if [ "$probe_ok" -eq 1 ]; then
-		read -r last_rx < "/sys/class/net/$wdev/statistics/rx_packets" 2>/dev/null || last_rx=0
+		status=idle_ok
+	elif [ "$probe_v4" = "icmp_only" ] || [ "$probe_v6" = "icmp_only" ] ||
+	     [ "$probe_v4" = "unknown" ] || [ "$probe_v6" = "unknown" ]; then
 		fail_cnt=0
-		[ -f "$MD_RECOV_CNT_FILE" ] && rm -f "$MD_RECOV_CNT_FILE" 2>/dev/null || true
-		printf 'status=idle_ok dev=%s rx=%s ts=%s\n' "$wdev" "$last_rx" "$(date '+%H:%M:%S')" > "$STATE_FILE"
+		status=unverified
 	else
 		fail_cnt=$((fail_cnt + 1))
-		printf 'status=degraded fails=%s dev=%s ts=%s\n' "$fail_cnt" "${wdev:-none}" "$(date '+%H:%M:%S')" > "$STATE_FILE"
-		if [ "$fail_cnt" -eq 3 ]; then
-			if grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && ! [ -d "$LOCK_NR" ] && ! [ -d "$LOCK_B3" ]; then
-				reg_st="$(timeout -s KILL 5 mipc_wan_cli --show_register_status 2>/dev/null || true)"
-				if [ -f /tmp/air6-auto-100m.active ] || ! printf '%s' "$reg_st" | grep -qE "REGISTER_STATE_HOME|ROAMING"; then
-					log "WAN silent stall for 90s with lock/detach (reg=$reg_st); clearing EMMCHLCK=0 failsafe & cycling RF"
-					timeout -s KILL 5 mipc_wan_cli --at_cmd 'AT+EMMCHLCK=0' >/dev/null 2>&1 || true
-					rm -f /tmp/air6-auto-100m.active
-					timeout -s KILL 8 mipc_wan_cli --at_cmd 'AT+CFUN=4' >/dev/null 2>&1 || true
-					sleep 1
-					timeout -s KILL 10 mipc_wan_cli --at_cmd 'AT+CFUN=1' >/dev/null 2>&1 || true
-					sleep 4
-				else
-					log "WAN silent stall for 90s (dev=${wdev:-none}); soft-restarting WAN data call"
-				fi
-				ifup wan >/dev/null 2>&1 || true
-				sleep 5
-				dns_guard
-			fi
-		elif [ "$fail_cnt" -ge 6 ]; then
-			if grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && ! [ -d "$LOCK_NR" ] && ! [ -d "$LOCK_B3" ]; then
-				log "WAN offline for 180s; clearing any EMMCHLCK lock failsafe & re-registering"
-				timeout -s KILL 5 mipc_wan_cli --at_cmd 'AT+EMMCHLCK=0' >/dev/null 2>&1 || true
-				rm -f /tmp/air6-auto-100m.active
-				reg_st="$(timeout -s KILL 5 mipc_wan_cli --show_register_status 2>/dev/null || true)"
-				if ! printf '%s' "$reg_st" | grep -qE "REGISTER_STATE_HOME|ROAMING"; then
-					log "Modem unregistered for 180s ($reg_st); nudging AT+COPS=0"
-					timeout -s KILL 5 mipc_wan_cli --at_cmd 'AT+COPS=0' >/dev/null 2>&1 || true
-					sleep 5
-				fi
-				/etc/init.d/mtk_netagent restart >/dev/null 2>&1 || true
-				sleep 1
-				ifup wan >/dev/null 2>&1 || true
-				sleep 5
-				dns_guard
-			fi
-			fail_cnt=0
+		status=degraded
+	fi
+	printf 'status=%s fails=%s dev=%s rx=%s ipv4_probe=%s ipv6_probe=%s ts=%s\n' "$status" "$fail_cnt" "${wdev:-none}" "$cur_rx" "$probe_v4" "$probe_v6" "$(date '+%H:%M:%S')" > "$STATE_FILE"
+	# After the first two attempts, stay on the slower retry interval during sustained outages.
+	if [ "$fail_cnt" -eq 3 ] || [ "$fail_cnt" -eq 6 ] || { [ "$fail_cnt" -gt 0 ] && [ $((fail_cnt % 20)) -eq 0 ]; }; then
+		if ! wan_disabled && wan_roaming_hold; then
+			printf 'status=roaming_hold ts=%s\n' "$(date '+%H:%M:%S')" > "$STATE_FILE"
+		elif recover_wan; then
+			dns_guard
+		else
+			# Leave this attempt pending while another RF writer is active.
+			fail_cnt=$((fail_cnt - 1))
 		fi
 	fi
 

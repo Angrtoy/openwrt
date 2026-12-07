@@ -1,20 +1,9 @@
 #!/bin/sh /etc/rc.common
 # Pre-MD1 hardware & NVRAM guard (runs at START=09, right after S00air6-storage and BEFORE S111nvram_daemon / S122ccci_fsd / S143ccci_mdinit):
-# 1. Ensures CALIBRAT/NL06_001 and NVD_DATA/NLCA_001 are provisioned & SoftBank NR11_001/D2A0* locks are removed before MD1 boots.
-# 2. Unbinds mtk-md-cooling-tx-pwr and disables md* thermal zones.
+# Provision missing CALIBRAT/NL06_001 and prepare NVD_DATA before MD1 boots.
 START=09
 
 prepare_md1_env() {
-	if [ -w /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/unbind ] && [ -e /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/tx-pwr ]; then
-		echo tx-pwr > /sys/bus/platform/drivers/mtk-md-cooling-tx-pwr/unbind 2>/dev/null || true
-	fi
-	for z in /sys/class/thermal/thermal_zone*; do
-		[ -r "$z/type" ] && [ -w "$z/mode" ] || continue
-		case "$(cat "$z/type" 2>/dev/null)" in
-			md*) echo disabled > "$z/mode" 2>/dev/null || true ;;
-		esac
-	done
-
 	if [ -f /etc/nvmem_11_1.bin ] && [ -e /sys/bus/nvmem/devices/mtk-devinfo0/nvmem ]; then
 		grep -qs '/sys/bus/nvmem/devices/mtk-devinfo0/nvmem' /proc/mounts || \
 			mount --bind /etc/nvmem_11_1.bin /sys/bus/nvmem/devices/mtk-devinfo0/nvmem 2>/dev/null || true
@@ -22,15 +11,14 @@ prepare_md1_env() {
 
 	rm -f /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NR11_001 /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/D2A0* 2>/dev/null || true
 
-	local nl06_seed=/data/NL06_001_patched
-	[ -f "$nl06_seed" ] || nl06_seed=/usr/lib/air6-nr/NL06_001_patched
-	if [ -f "$nl06_seed" ] && [ -d /mnt/vendor/nvdata/md/NVRAM/CALIBRAT ]; then
-		local src_md5 cur_md5
-		src_md5=$(md5sum "$nl06_seed" 2>/dev/null | awk '{print $1}')
-		cur_md5=$(md5sum /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null | awk '{print $1}')
-		if [ -n "$src_md5" ] && [ "$cur_md5" != "$src_md5" ]; then
-			cp -f "$nl06_seed" /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null || true
-			chmod 644 /mnt/vendor/nvdata/md/NVRAM/CALIBRAT/NL06_001 2>/dev/null || true
+	local nl06_seed=/data/NL06_001_patched cal_dir=/mnt/vendor/nvdata/md/NVRAM/CALIBRAT nl06_tmp
+	[ -s "$nl06_seed" ] || nl06_seed=/usr/lib/air6-nr/NL06_001_patched
+	if [ -f "$nl06_seed" ] && [ -s "$nl06_seed" ] && [ -d "$cal_dir" ] && [ ! -s "$cal_dir/NL06_001" ]; then
+		if nl06_tmp=$(mktemp "$cal_dir/.NL06_001.XXXXXX"); then
+			if cp "$nl06_seed" "$nl06_tmp" && chmod 644 "$nl06_tmp" && [ ! -s "$cal_dir/NL06_001" ]; then
+				mv -f "$nl06_tmp" "$cal_dir/NL06_001" || true
+			fi
+			rm -f "$nl06_tmp"
 		fi
 	fi
 

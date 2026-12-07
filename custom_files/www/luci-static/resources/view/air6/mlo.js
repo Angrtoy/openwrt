@@ -3,12 +3,19 @@
 'require rpc';
 'require ui';
 
-const getStatus = rpc.declare({ object: 'luci.air6mlo', method: 'status', expect: {} });
+const getStatus = rpc.declare({ object: 'luci.air6mlo', method: 'status', reject: true, expect: { '': {} } });
 const configure = rpc.declare({ object: 'luci.air6mlo', method: 'configure',
- params: ['ssid', 'encryption', 'key', 'devices', 'modes', 'hidden', 'exclusive'], expect: {} });
-const disableMlo = rpc.declare({ object: 'luci.air6mlo', method: 'disable', expect: {} });
+ params: ['ssid', 'encryption', 'key', 'devices', 'modes', 'hidden', 'exclusive', 'operation', 'band', 'enabled'],
+ reject: true, expect: { '': {} } });
 const text = value => value == null ? '—' : String(value);
-const flag = value => value ? '' : null;
+const canConfigure = rpc.declare({ object: 'session', method: 'access',
+ params: ['scope', 'object', 'function'], reject: true, expect: { access: false } });
+
+function validateStatus(result) {
+ if (result?.ok !== true) throw new Error(result?.error || _('Could not read Wi-Fi settings.'));
+ if (!Array.isArray(result.access_points)) throw new Error(_('The Wi-Fi settings service returned an older response. Refresh this page.'));
+ return result;
+}
 
 function table(headers, rows) {
  return E('table', { class: 'table' }, [
@@ -22,9 +29,11 @@ function liveStatus(s) {
  const kernelLinks = observed.links || [], peers = observed.peers || [];
  const result = [
   E('h3', {}, _('Runtime Status')),
-  E('p', {}, _('Config: ') + (s.enabled ? _('Enabled') : s.configured ? _('Saved (not enabled)') : _('Disabled')) +
-   _('; Kernel MLD interface: ') + (observed.mld_observed ? _('Observed') : _('Not observed yet'))),
-  E('p', {}, _('MLD Address: ') + text(observed.address || host.macaddr) + '; wiphy: ' + text(host.wiphy)),
+  E('p', {}, _('Config: ') + ((s.mlo_enabled ?? (s.enabled && !s.comparison)) ? _('Enabled') : s.configured ? _('Saved (not enabled)') : _('Disabled')) +
+   _('; Kernel MLD interface: ') + (observed.mld_observed ? _('Observed') :
+    s.comparison_live ? _('Inactive in 5 GHz comparison') : _('Not observed yet'))),
+  E('p', {}, _('Active AP: ') + text(s.active_ifname) + '; wiphy: ' + text(host.wiphy) +
+   (observed.mld_observed ? _('; MLD Address: ') + text(observed.address || host.macaddr) : '')),
   E('p', {}, _('Configuration and link readiness do not guarantee a client is using multi-link. Links and clients below reflect live hostapd and kernel state.'))
  ];
  if (Object.keys(links).length)
@@ -34,12 +43,24 @@ function liveStatus(s) {
  if (kernelLinks.length)
   result.push(E('h4', {}, _('Kernel Links')), table([_('Link'), _('Address'), _('Channel / MHz'), _('Width MHz'), _('Power dBm')],
    kernelLinks.map(l => [l.id, l.address, text(l.channel) + ' / ' + text(l.frequency), l.width, l.txpower])));
- if (!kernelLinks.length) result.push(E('p', {}, _('No kernel multi-link state yet; refresh after applying.')));
+ if (observed.single)
+  result.push(E('p', {}, _('Single-link AP channel / frequency / width: ') +
+   observed.single.channel + ' / ' + observed.single.frequency + ' MHz / ' + observed.single.width + ' MHz'));
+ else if (!kernelLinks.length) result.push(E('p', {}, _('No kernel multi-link state yet; refresh after applying.')));
+ if (s.comparison) {
+  const detail=s.comparison_ready ? _('5 GHz comparison active with the original frequency and channel width.') :
+   s.comparison_live ? _('5 GHz comparison active with a different frequency or channel width.') :
+   _('5 GHz comparison saved. A Wi-Fi reload is required to activate it.');
+  result.push(E('p', {}, detail));
+ } else if (s.comparison_live) {
+  result.push(E('p', {}, _('MLO settings restored. A Wi-Fi reload is required to activate them.')));
+ }
  result.push(E('h4', {}, _('Associated Clients')));
  if (!peers.length) result.push(E('p', {}, _('No associated clients observed.')));
  for (const peer of peers) {
-  result.push(E('p', {}, text(peer.address) + ' — ' +
-   (peer.mlo ? _('Kernel reports MLO client, ') + (peer.links || []).length + _(' links') : _('Regular client')) +
+  const linkStatus = peer.mlo ? _('Kernel reports MLO client, ') + (peer.links || []).length + _(' links')
+   : observed.single ? _('Single-link client') : _('Client link mode unconfirmed');
+  result.push(E('p', {}, text(peer.address) + ' — ' + linkStatus +
    (peer.authorized === true ? _(', authorized') : peer.authorized === false ? _(', unauthorized') : '')));
   if ((peer.links || []).length)
    result.push(table([_('Link'), _('Address'), _('Signal dBm'), _('RX / TX Bytes'), _('RX / TX Bitrate')],
@@ -51,84 +72,263 @@ function liveStatus(s) {
 }
 
 return view.extend({
- load: () => getStatus(),
- render: function(s) {
-  if (s.ok === false) return E('div', {}, [E('h2', {}, _('Wi-Fi 7 MLO')), E('p', {}, text(s.error))]);
-  const writable = L.hasViewPermission();
-  const ssid = E('input', { type: 'text', class: 'cbi-input-text', maxlength: 32, value: s.ssid || '', disabled: flag(!writable) });
-  const security = E('select', { class: 'cbi-input-select', disabled: flag(!writable) }, [
-   E('option', { value: 'sae', selected: flag(s.encryption != 'owe') }, _('WPA3-SAE (Password)')),
-   E('option', { value: 'owe', selected: flag(s.encryption == 'owe') }, _('OWE (Encrypted Open)'))
-  ]);
-  const key = E('input', { type: 'password', class: 'cbi-input-text', autocomplete: 'new-password', maxlength: 63,
-   placeholder: s.has_key ? _('Leave blank to keep current password') : _('8-63 byte password'), disabled: flag(!writable || s.encryption == 'owe') });
-  security.addEventListener('change', () => { key.disabled = !writable || security.value == 'owe'; });
-  const hidden = E('input', { type: 'checkbox', checked: flag(s.hidden), disabled: flag(!writable) });
-  const exclusive = E('input', { type: 'checkbox', checked: flag(s.exclusive !== false), disabled: flag(!writable) });
-  const radios = [];
-  const radioRows = (s.radios || []).map(r => {
-   const selected = Array.isArray(s.devices) ? s.devices.indexOf(r.id) >= 0 : s.devices == r.id;
-   const choose = E('input', { type: 'checkbox', checked: flag(selected), disabled: flag(!writable || !r.eligible) });
-   const available = r.modes || [];
-   const initial = available.indexOf(r.htmode) >= 0 ? r.htmode : available.indexOf('EHT80') >= 0 ? 'EHT80' : available[0];
-   const mode = E('select', { class: 'cbi-input-select', disabled: flag(!writable || !r.eligible) },
-    available.map(m => E('option', { value: m, selected: flag(m == initial) }, m)));
-   radios.push({ data: r, choose: choose, mode: mode });
-   return E('tr', { class: 'tr' }, [E('td', { class: 'td' }, choose),
-    E('td', { class: 'td' }, text(r.id) + ' / ' + text(r.band)),
-    E('td', { class: 'td' }, text(r.phy) + ' / radio ' + text(r.radio)),
-    E('td', { class: 'td' }, mode),
-    E('td', { class: 'td' }, r.eligible ? _('Eligible') : text(r.reason))]);
-  });
-  const status = E('div', {}, liveStatus(s));
+ load: async function() {
+  try {
+   const initial = validateStatus(await getStatus());
+   let writable;
+   try {
+    writable = await canConfigure('ubus', 'luci.air6mlo', 'configure');
+   } catch {
+    // Some LuCI versions restrict session.access. Use the route ACL in that case.
+    writable = L.hasViewPermission() === true;
+   }
+   return { initial, writable };
+  } catch (error) {
+   return { error: error.message || error };
+  }
+ },
+ render: function({ initial, writable, error }) {
+  const pageTitle = _('Air6 Wi-Fi Settings');
+  if (error) return E('div', {}, [E('h2', {}, pageTitle), E('p', { class: 'alert-message error' }, _(text(error)))]);
+  const status = E('div');
   const notice = E('p', { role: 'status' });
-  const buttons = [];
-  function showError(e) { ui.addNotification(null, E('p', {}, text(e)), 'error'); }
-  function refresh() {
-   return getStatus().then(next => {
-    if (next.ok === false) throw new Error(next.error || _('Failed to read status'));
-    status.replaceChildren(liveStatus(next));
-    key.placeholder = next.has_key ? _('Leave blank to keep current password') : _('8-63 byte password');
-   });
-  }
-  function action(fn) {
-   buttons.forEach(b => { b.disabled = true; });
-   return fn().then(r => {
-    if (!r.ok) throw new Error(r.error || _('Operation failed'));
-    key.value = '';
-    notice.textContent = r.reloading ? _('Settings saved and Wi-Fi is reloading; click \'Refresh Status\' once reconnected.') : _('Operation completed.');
-    for (const warning of r.warnings || []) ui.addNotification(null, E('p', {}, text(warning)));
-    return refresh();
-   }).catch(e => showError(e.message || e)).finally(() => {
-    buttons.forEach(b => { b.disabled = b.dataset.write == '1' && !writable; });
-   });
-  }
-  const save = E('button', { class: 'btn cbi-button-apply', 'data-write': '1', disabled: flag(!writable), click: () => {
-   const chosen = radios.filter(r => r.choose.checked);
-   if (chosen.length < 2 || chosen.length > 3) { showError(_('Please select two or three native radios.')); return; }
-   if (chosen.some(r => !r.data.eligible || r.data.phy != chosen[0].data.phy)) { showError(_('Selected radios must support EHT and belong to the same wiphy.')); return; }
-   const modes = {}; chosen.forEach(r => { modes[r.data.id] = r.mode.value; });
-   action(() => configure(ssid.value, security.value, security.value == 'sae' ? key.value : '',
-    chosen.map(r => r.data.id), modes, hidden.checked, exclusive.checked));
-  } }, _('Enable & Save'));
-  const off = E('button', { class: 'btn cbi-button-negative', 'data-write': '1', disabled: flag(!writable),
-   click: () => action(() => disableMlo()) }, _('Disable & Restore'));
-  const update = E('button', { class: 'btn', click: () => {
-   update.disabled = true; refresh().catch(e => showError(e.message || e)).finally(() => { update.disabled = false; });
-  } }, _('Refresh Status'));
-  buttons.push(save, off, update);
+  const comparisonStatus = E('p');
+  const coexistStatus = E('p');
+  const applyHint = E('p');
+  let latest = initial;
+  let busy = false;
+  const protectedModes = ['psk2+ccmp', 'psk2', 'sae-mixed', 'sae'];
+  const securityOptions = {
+   'psk2+ccmp': _('WPA2 Personal (AES)'),
+   psk2: _('WPA2 Personal'),
+   'sae-mixed': _('WPA2/WPA3 Personal'),
+   sae: _('WPA3 Personal'),
+   owe: _('OWE (encrypted, no password)'),
+   none: _('Open (no encryption)')
+  };
+
   function field(label, control) {
-   return E('div', { class: 'cbi-value' }, [E('label', { class: 'cbi-value-title' }, label), E('div', { class: 'cbi-value-field' }, control)]);
+   return E('div', { class: 'cbi-value' }, [
+    E('label', { class: 'cbi-value-title', for: control.id }, label),
+    E('div', { class: 'cbi-value-field' }, control)
+   ]);
   }
-  return E('div', {}, [E('h2', {}, _('Wi-Fi 7 MLO')),
-   E('p', {}, _('Combine two or three radios on the same wireless chip into a single Wi-Fi 7 MLD (shared SSID & security). Note: Wireless Overview groups multi-band MLO under the first radio; check \'Kernel Links\' below for actual multi-band operation.')),
-   field('SSID', ssid), field(_('Security'), security), field(_('Password'), key), field(_('Hide SSID'), hidden),
-   field(_('Exclusive Mode (Disable Other APs)'), E('span', {}, [exclusive, ' ', E('span', { class: 'cbi-value-description' }, _('Automatically disables other regular APs and cleans duplicate MLDs when enabling MLO, and restores original Wi-Fi when disabling.'))])),
-   E('h3', {}, _('Participating Links')),
-   E('table', { class: 'table' }, [E('tr', { class: 'tr table-titles' }, [_('Select'), _('Radio / Band'), _('Native Mapping'), _('EHT Mode'), _('Capability')].map(h => E('th', { class: 'th' }, h)))].concat(radioRows)),
-   (s.radios || []).length ? '' : E('p', {}, _('No native radios found yet; verify the wireless driver is loaded.')),
-   E('p', {}, _('Disabling removes the MLD created here and restores original regular APs and radio channel widths; changes made on other pages afterward are preserved.')),
-   E('div', { class: 'cbi-page-actions' }, [save, ' ', off, ' ', update]), notice, status]);
+
+  function button(label, click, primary = false) {
+   return E('button', { type: 'button', class: 'btn' + (primary ? ' cbi-button-apply' : ''), click: click }, label);
+  }
+
+  function editor(id, title, supported, submit) {
+   const enabled = E('input', { id: id + '-enabled', type: 'checkbox' });
+   const ssid = E('input', { id: id + '-ssid', type: 'text', class: 'cbi-input-text', maxlength: 32 });
+   const security = E('select', { id: id + '-security', class: 'cbi-input-select' });
+   const key = E('input', { id: id + '-key', type: 'password', class: 'cbi-input-text', autocomplete: 'new-password',
+    maxlength: id == 'mlo' ? 63 : 64 });
+   const hidden = E('input', { id: id + '-hidden', type: 'checkbox' });
+   const badge = E('p', { role: 'status' });
+   const extra = E('div');
+   const save = button(_('Save'), () => submit(form));
+   const controls = [enabled, ssid, security, key, hidden];
+   let baseline;
+   let available = false;
+   function values() {
+    return JSON.stringify(controls.map(control => control.type == 'checkbox' ? control.checked : control.value));
+   }
+   const form = {
+    enabled, ssid, security, key, hidden, extra, controls,
+    dirty: () => baseline !== undefined && baseline !== values(),
+    markSaved: () => { key.value = ''; baseline = values(); },
+    sync: (data, preserveDraft) => {
+     available = !!data.available;
+     badge.textContent = data.message;
+     key.placeholder = data.has_key ? _('Leave blank to keep the saved password') : '';
+     if (preserveDraft) return;
+     enabled.checked = !!data.enabled;
+     ssid.value = data.ssid || '';
+     hidden.checked = !!data.hidden;
+     const current = data.encryption || supported[0];
+     const options = supported.includes(current) ? supported : [current, ...supported];
+     security.replaceChildren(...options.map(value => E('option', { value: value },
+      supported.includes(value) ? securityOptions[value] : _('Current setting: ') + value)));
+     security.value = current;
+     form.markSaved();
+    },
+    update: () => {
+     const locked = busy || !writable || !available;
+     for (const control of controls) control.disabled = locked;
+     key.disabled = locked || !protectedModes.includes(security.value);
+     save.disabled = locked || !form.dirty();
+    },
+    node: E('section', { class: 'cbi-section' }, [E('h3', {}, title), badge,
+     field(_('Enabled'), enabled), field(_('Network name (SSID)'), ssid),
+     field(_('Security'), security), field(_('Password'), key),
+     field(_('Hide SSID'), hidden), extra,
+     E('div', { class: 'cbi-section-actions' }, save)])
+   };
+   return form;
+  }
+
+  function send(operation, form, band, devices = [], modes = {}, exclusive = false) {
+   const encryption = form?.security.value || '';
+   const password = protectedModes.includes(encryption) ? form.key.value : '';
+   return configure(form?.ssid.value || '', encryption, password, devices, modes, !!form?.hidden.checked,
+    exclusive, operation, band || '', !!form?.enabled.checked);
+  }
+
+  const accessPoints = ['2g', '5g'].map((band, index) => ({ band,
+   editor: editor('ap-' + band, ['2.4 GHz', '5 GHz'][index], Object.keys(securityOptions), form =>
+    act(() => send('save_ap', form, band), form))
+  }));
+  const mlo = editor('mlo', _('MediaTek Wi-Fi 7 MLO'), ['sae', 'owe'], saveMlo);
+  const exclusive = E('input', { id: 'mlo-exclusive', type: 'checkbox' });
+  const radios = [];
+  const radioRows = (initial.radios || []).map(radio => {
+   const label = radio.band == '2g' ? '2.4 GHz' : radio.band == '5g' ? '5 GHz' : radio.band == '6g' ? '6 GHz' : text(radio.band);
+   const choose = E('input', { type: 'checkbox', 'aria-label': label });
+   const mode = E('select', { class: 'cbi-input-select', 'aria-label': label + ' ' + _('EHT mode') },
+    (radio.modes || []).map(value => E('option', { value: value }, value)));
+   radios.push({ radio, choose, mode });
+   mlo.controls.push(choose, mode);
+   return E('tr', { class: 'tr' }, [E('td', { class: 'td' }, choose),
+    E('td', { class: 'td' }, label), E('td', { class: 'td' }, mode),
+    E('td', { class: 'td' }, radio.eligible ? _('Available') : _(text(radio.reason)))]);
+  });
+  mlo.controls.push(exclusive);
+  const endComparison = button(_('End 5 GHz comparison and keep MLO off'), () => saveMlo(mlo));
+  mlo.extra.append(comparisonStatus, endComparison, field(_('Exclusive MLO'), exclusive), coexistStatus,
+   E('details', {}, [E('summary', {}, _('MLO radios and channel widths')),
+    E('div', { style: 'overflow-x: auto' }, E('table', { class: 'table' }, [E('tr', { class: 'tr table-titles' },
+     [_('Select'), _('Band'), _('EHT mode'), _('Availability')]
+      .map(header => E('th', { class: 'th' }, header)))].concat(radioRows)))]));
+
+  function saveMlo(form) {
+   const chosen = radios.filter(row => row.choose.checked);
+   if (form.enabled.checked && (chosen.length < 2 || chosen.length > 3 ||
+       chosen.some(row => !row.radio.eligible || row.radio.phy != chosen[0].radio.phy))) {
+    showError(_('Choose two or three available radios on the same wireless chip.'));
+    return;
+   }
+   const modes = Object.fromEntries(chosen.map(row => [row.radio.id, row.mode.value]));
+   act(() => send('save_mlo', form, '', chosen.map(row => row.radio.id), modes, exclusive.checked), form);
+  }
+
+  const compare = button('', () => act(() => send(latest.comparison ? 'restore_mlo' : 'compare_5g')));
+  const refreshButton = button(_('Refresh Status'), () => act(() => refresh(), null, 'refresh'));
+  const apply = button(_('Apply Wi-Fi'), () => {
+   ui.showModal(_('Apply Wi-Fi settings?'), [
+    E('p', {}, _('Wi-Fi clients may disconnect briefly when the saved settings are applied.')),
+    E('div', { class: 'right' }, [button(_('Cancel'), () => ui.hideModal()), ' ',
+     button(_('Apply Wi-Fi'), () => {
+      ui.hideModal();
+      act(() => send('apply_wifi'), null, 'apply');
+     }, true)])
+   ]);
+  }, true);
+  const editors = accessPoints.map(ap => ap.editor).concat(mlo);
+  for (const form of editors) {
+   for (const control of form.controls) {
+    control.addEventListener('input', updateControls);
+    control.addEventListener('change', updateControls);
+   }
+  }
+
+  function sync(next) {
+   latest = next;
+   for (const { band, editor: ap } of accessPoints) {
+    const data = (next.access_points || []).find(point => point.band == band) || {};
+    const saved = data.enabled ? _('Saved: enabled.') : _('Saved: off.');
+    const live = data.running ? _(' On air.') : _(' Off air.');
+    const message = !data.available ? _('This radio is not available here.') : saved + live +
+     (data.radio_disabled ? _(' The radio is off.') : '');
+    ap.sync({ ...data, message }, ap.dirty());
+   }
+   const enabled = next.mlo_enabled ?? (next.enabled && !next.comparison);
+   const preserveMlo = mlo.dirty();
+   if (!preserveMlo) {
+    const selected = Array.isArray(next.devices) ? [...next.devices] : String(next.devices || '').split(/\s+/).filter(Boolean);
+    const defaults = ['2g', '5g'].map(band => radios.find(row => row.radio.band == band && row.radio.eligible));
+    if (!selected.length && !next.configured && defaults.every(Boolean) && defaults[0].radio.phy == defaults[1].radio.phy) {
+     selected.push(...defaults.map(row => row.radio.id));
+    }
+    for (const { radio, choose, mode } of radios) {
+     choose.checked = selected.includes(radio.id);
+     const choices = radio.modes || [];
+     mode.value = [next.modes?.[radio.id], radio.htmode, choices[0]].find(value => choices.includes(value)) || '';
+    }
+    exclusive.checked = next.exclusive !== false;
+   }
+   const running = !!next.observed?.mld_observed;
+   const mloMessage = (enabled ? _('Saved: enabled.') : _('Saved: paused.')) +
+    (running ? _(' MLO on air.') : _(' MLO off air.'));
+   mlo.sync({ ...next, enabled, available: next.configured || radios.some(row => row.radio.eligible), message: mloMessage }, preserveMlo);
+   comparisonStatus.hidden = !(next.comparison || next.comparison_live);
+   comparisonStatus.textContent = next.comparison_live ?
+    _('The running 5 GHz comparison uses the MLO network name and security settings.') :
+    _('The 5 GHz comparison is saved. Save MLO as enabled or restore it below to return to MLO.');
+   status.replaceChildren(liveStatus(next));
+   updateControls();
+  }
+
+  function updateControls() {
+   for (const form of editors) form.update();
+   for (const row of radios) {
+    if (!row.radio.eligible) row.choose.disabled = true;
+    if (row.choose.disabled || !row.choose.checked) row.mode.disabled = true;
+   }
+   const dirty = editors.some(form => form.dirty());
+   apply.disabled = busy || !writable || dirty;
+   applyHint.textContent = dirty ? _('Save your edits before applying Wi-Fi.') :
+    _('Saving stores your settings. Apply Wi-Fi when you want to activate them.');
+   coexistStatus.textContent = _('Clear Exclusive MLO and save to use MLO alongside the separate 2.4 GHz or 5 GHz networks.');
+   compare.disabled = busy || !writable || mlo.dirty() || !(latest.comparison || latest.comparison_available);
+   compare.textContent = latest.comparison ? _('Save MLO restoration') :
+    _('Save 5 GHz comparison');
+   endComparison.hidden = !latest.comparison;
+   endComparison.disabled = busy || !writable || mlo.dirty() || !latest.comparison;
+   refreshButton.disabled = busy;
+  }
+
+  function showError(error) {
+   ui.addNotification(null, E('p', {}, _(text(error.message || error))), 'error');
+  }
+
+  async function refresh() {
+   sync(validateStatus(await getStatus()));
+  }
+
+  async function act(request, editor, kind = 'save') {
+   if (busy) return;
+   busy = true;
+   updateControls();
+   try {
+    const result = await request();
+    if (kind == 'refresh') return;
+    if (!result?.ok) throw new Error(result?.error || _('Operation failed.'));
+    if (editor) editor.markSaved();
+    for (const warning of result.warnings || []) ui.addNotification(null, E('p', {}, _(text(warning))));
+    if (kind == 'apply') {
+     notice.textContent = _('Wi-Fi reload requested. Refresh status after reconnecting.');
+     return;
+    }
+    notice.textContent = _('Settings saved.');
+    try { await refresh(); } catch (error) { showError(error); }
+   } catch (error) {
+    showError(error);
+   } finally {
+    busy = false;
+    updateControls();
+   }
+  }
+
+  sync(initial);
+  return E('div', { class: 'cbi-map' }, [E('h2', {}, pageTitle),
+   writable ? '' : E('p', { class: 'alert-message warning' }, _('This login can only view Wi-Fi settings. Sign in with an account that can edit them.')),
+   E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem' },
+    accessPoints.map(ap => ap.editor.node)), mlo.node,
+   E('div', { class: 'cbi-page-actions' }, [apply, ' ', refreshButton]), applyHint, notice,
+   E('details', { class: 'cbi-section' }, [E('summary', {}, _('Diagnostics and live status')),
+    E('p', {}, _('The 5 GHz comparison keeps the MLO network name and security and uses its 5 GHz radio settings.')),
+    compare, status])]);
  },
  handleSave: null, handleSaveApply: null, handleReset: null
 });

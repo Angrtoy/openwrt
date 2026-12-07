@@ -1,6 +1,6 @@
 {
   "admin/network/air6-mlo": {
-    "title": "Wi-Fi 7 MLO",
+    "title": "Air6 Wi-Fi Settings",
     "order": 41,
     "action": {
       "type": "view",

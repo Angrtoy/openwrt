@@ -1,0 +1,6 @@
+#!/bin/sh
+# Share one collector between the daemon and page-triggered refreshes.
+exec 9>/var/lock/air6-clients-collect.lock
+flock -n 9 || exit 0
+/usr/sbin/luci-qos-apply --refresh || logger -t air6-client-policy 'Policy refresh failed'
+exec /usr/bin/ucode /usr/sbin/luci-clientsd

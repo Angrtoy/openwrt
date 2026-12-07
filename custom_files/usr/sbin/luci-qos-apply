@@ -1,0 +1,3 @@
+#!/bin/sh
+exec /usr/bin/flock -w 5 /var/lock/air6-client-policy.lock \
+	/usr/bin/ucode /usr/libexec/air6-client-policy.uc "$@"

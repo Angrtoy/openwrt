@@ -152,8 +152,10 @@ def main() -> None:
 
     out_dir = args.out_dir.resolve() if args.out_dir else choose_out_dir()
     da_dir = out_dir / "download_agent"
-    shutil.rmtree(out_dir, ignore_errors=True)
-    da_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if any(out_dir.iterdir()):
+        raise SystemExit(f"输出目录非空，请选择新的目录: {out_dir}")
+    da_dir.mkdir()
 
     images = [
         ("misc.bin",          "images/misc.img.gz",            524288,        "d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4", False),

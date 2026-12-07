@@ -5,51 +5,81 @@
 #   3. Optional deadman timer (default 300s): auto-reboots to original slot unless qwrt-slot-confirm is run
 
 START=95
+. /usr/lib/air6-ota-state
 
-get_cmdline_slot() {
-	local _t
-	for _t in $(cat /proc/cmdline 2>/dev/null); do
-		case "$_t" in
-			bootslot=a) echo "a"; return 0 ;;
-			bootslot=b) echo "b"; return 0 ;;
-		esac
-	done
-	echo ""
+fallback_token() {
+	case "$1" in
+		a) printf '\017\000\001\000\000\016\000\000\000\000' ;;
+		b) printf '\016\000\000\000\000\017\000\001\000\000' ;;
+		*) return 1 ;;
+	esac
+}
+
+verify_orig_fallback() {
+	local expected actual
+	expected="$(fallback_token "$1" | hexdump -v -e '1/1 "%02x"')" || return 1
+	[ "${#expected}" -eq 20 ] || return 1
+	actual="$(hexdump -v -s 2060 -n 10 -e '1/1 "%02x"' /dev/mmcblk0p1 2>/dev/null)" || return 1
+	[ "$actual" = "$expected" ]
 }
 
 arm_orig_fallback() {
-	local orig="$1"
-	grep -qx 'PARTNAME=misc' /sys/class/block/mmcblk0p1/uevent 2>/dev/null || return 1
-	if [ "$orig" = "a" ]; then
-		printf '\017\000\001\000\000\016\000\000\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
-	else
-		printf '\016\000\000\000\000\017\000\001\000\000' | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null
+	case "$1" in a|b) ;; *) return 1 ;; esac
+	air6_bootctrl_ready || return 1
+	fallback_token "$1" | dd of=/dev/mmcblk0p1 bs=1 seek=2060 count=10 conv=notrunc,fsync 2>/dev/null || return 1
+	sync || return 1
+	verify_orig_fallback "$1"
+}
+
+reboot_to_original() {
+	local orig="$1" reason="$2"
+	air6_trial_pending || return 0
+	air6_lock_slot 5 || return 1
+	if ! air6_trial_pending; then
+		air6_unlock_slot
+		return 0
 	fi
-	sync
+	if ! air6_read_trial || [ "$orig" != "$AIR6_TRIAL_ORIG" ] ||
+	   [ "$(detect_active_slot)" != "$AIR6_TRIAL_SLOT" ] || ! verify_orig_fallback "$orig"; then
+		logger -t air6-trial-guard "$reason; fallback readback failed, refusing reboot"
+		air6_unlock_slot
+		return 1
+	fi
+	logger -t air6-trial-guard "$reason; rebooting to Slot $orig"
+	local result=0
+	air6_queue_reboot "$reason" || result=1
+	air6_unlock_slot
+	return "$result"
 }
 
 run_guard() {
-	[ -f /etc/air6-trial.conf ] || return 0
-	[ -f /etc/.air6_trial_confirmed ] && return 0
+	air6_trial_pending || return 0
+	air6_lock_slot 5 || return 1
+	if ! air6_trial_pending; then
+		air6_unlock_slot
+		return 0
+	fi
+	if ! air6_read_trial || [ "$(detect_active_slot)" != "$AIR6_TRIAL_SLOT" ]; then
+		logger -t air6-trial-guard "Trial information does not match the active slot; fallback not changed"
+		air6_unlock_slot
+		return 1
+	fi
+	local orig="$AIR6_TRIAL_ORIG" trial="$AIR6_TRIAL_SLOT" timeout="$AIR6_TRIAL_TIMEOUT"
 
-	ORIG_SLOT="a"
-	TRIAL_SLOT="b"
-	TRIAL_TIMEOUT_SEC="300"
-	. /etc/air6-trial.conf
-
-	CUR_SLOT="$(get_cmdline_slot)"
-	[ "$CUR_SLOT" = "$TRIAL_SLOT" ] || return 0
-
-	# Layer 1+2: Immediately pre-arm ORIG_SLOT as next boot in misc!
-	arm_orig_fallback "$ORIG_SLOT" || true
-	logger -t air6-trial-guard "Trial Slot $TRIAL_SLOT active; fallback pre-armed to Slot $ORIG_SLOT."
+	if ! arm_orig_fallback "$orig"; then
+		logger -t air6-trial-guard "Fallback write or readback failed; automatic reboot suspended"
+		air6_unlock_slot
+		return 1
+	fi
+	air6_unlock_slot
+	logger -t air6-trial-guard "Trial Slot $trial active; fallback pre-armed to Slot $orig."
 
 	(
 		# 90-second network + LuCI + SSH health check
 		HEALTHY=0
 		for _i in $(seq 1 18); do
 			sleep 5
-			[ -f /etc/.air6_trial_confirmed ] && exit 0
+			air6_trial_pending || exit 0
 			if ip -4 addr show br-lan 2>/dev/null | grep -q 'inet ' && \
 			   pgrep uhttpd >/dev/null 2>&1 && \
 			   pgrep dropbear >/dev/null 2>&1; then
@@ -59,25 +89,19 @@ run_guard() {
 		done
 
 		if [ "$HEALTHY" != "1" ]; then
-			logger -t air6-trial-guard "90s health check FAILED (br-lan/uhttpd/dropbear); auto-rolling back to Slot $ORIG_SLOT!"
-			sync
-			reboot -f
+			reboot_to_original "$orig" "90s health check failed (br-lan/uhttpd/dropbear)"
 			exit 1
 		fi
 
-		logger -t air6-trial-guard "90s health check PASSED on Slot $TRIAL_SLOT."
-		if [ "${TRIAL_TIMEOUT_SEC:-0}" -gt 0 ] 2>/dev/null; then
-			REM="$TRIAL_TIMEOUT_SEC"
+		logger -t air6-trial-guard "90s health check PASSED on Slot $trial."
+		if [ "$timeout" -gt 0 ] 2>/dev/null; then
+			REM="$timeout"
 			while [ "$REM" -gt 0 ]; do
 				sleep 5
-				[ -f /etc/.air6_trial_confirmed ] && exit 0
+				air6_trial_pending || exit 0
 				REM=$((REM - 5))
 			done
-			if [ ! -f /etc/.air6_trial_confirmed ]; then
-				logger -t air6-trial-guard "Trial confirmation window (${TRIAL_TIMEOUT_SEC}s) expired; auto-rolling back to Slot $ORIG_SLOT!"
-				sync
-				reboot
-			fi
+			reboot_to_original "$orig" "Trial confirmation window (${timeout}s) expired"
 		fi
 	) </dev/null >/dev/null 2>&1 &
 }

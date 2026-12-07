@@ -46,6 +46,10 @@ function getApi(url, timeoutMs) {
 	return request.get(url, {
 		headers: authHeaders(),
 		timeout: timeoutMs || 10000
+	}).then(function(res) {
+		var data = res.json() || {};
+		if (!res.ok || data.ok === false) throw new Error(data.error || _('Modem request failed'));
+		return data;
 	});
 }
 
@@ -56,7 +60,7 @@ function postApi(payload) {
 	}).then(function(res) {
 		var d = {};
 		try { d = res.json(); } catch (e) {}
-		if (!res.ok || d.ok === false)
+		if (!res.ok || d.ok !== true)
 			throw new Error(d.error || (_('Execution failed') + ' (' + res.status + ')'));
 		return d;
 	});
@@ -72,8 +76,8 @@ function rsrpBadge(v) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(r){ return r.json(); }).catch(function(){ return {}; }),
-			getApi('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', 15000).then(function(r){ return r.json(); }).catch(function(){ return {}; })
+			getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 15000).catch(function(e) { return { telemetryError: e.message }; }),
+			getApi('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', 15000).catch(function(e) { return { scanError: e.message }; })
 		]);
 	},
 
@@ -83,13 +87,21 @@ return view.extend({
 		var lockedSet = {};
 		(Array.isArray(m.nrBandsLocked) ? m.nrBandsLocked : []).forEach(function(b) { lockedSet[String(b).toUpperCase()] = true; });
 		var supSet = {};
-		var supArr = Array.isArray(m.nrBandsSupported) && m.nrBandsSupported.length > 0 ? m.nrBandsSupported : ['N3', 'N28', 'N41', 'N77', 'N78', 'N79'];
+		var supArr = m.nrBandCapabilitiesKnown && Array.isArray(m.nrBandsSupported) ? m.nrBandsSupported : [];
 		supArr.forEach(function(b) { supSet[String(b).toUpperCase()] = true; });
+		var radioLive = !m.telemetryStale && !m.modemInitializing;
+		var bandControlsReady = radioLive && m.nrBandMaskKnown === true && supArr.length > 0;
+		var lockControlsReady = radioLive && m.cellLockKnown === true;
 
 		var chkMap = {};
 		var cardMap = {};
-		var arfcnInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:160px;font-family:monospace;', 'placeholder': _('e.g. 504990 / 627264'), 'value': m.cellLocked ? (m.cellLockArfcn || '') : (m.arfcn || '') });
-		var pciInput   = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:140px;font-family:monospace;', 'placeholder': _('Blank = ARFCN only'), 'value': (m.cellLocked && !m.cellLockFreqOnly) ? (m.cellLockPci || '') : '' });
+		var useLte = radioLive && (m.cellLocked ? m.cellLockAct === 7 : m.radioTech === 7);
+		var ratSel = E('select', { 'class': 'cbi-input-select', 'name': 'cell-radio-technology' }, [
+			E('option', { 'value': '11', 'selected': useLte ? null : '' }, _('5G NR')),
+			E('option', { 'value': '7', 'selected': useLte ? '' : null }, _('4G LTE'))
+		]);
+		var arfcnInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:160px;font-family:monospace;', 'placeholder': _('e.g. 504990 / 627264'), 'value': radioLive && m.cellLocked ? (m.cellLockArfcn || '') : (radioLive && m.carrierKnown && m.arfcn != null ? String(m.arfcn) : '') });
+		var pciInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:140px;font-family:monospace;', 'placeholder': _('Blank = ARFCN only'), 'value': (radioLive && m.cellLocked && !m.cellLockFreqOnly) ? (m.cellLockPci || '') : '' });
 		var ltypeSel   = E('select', { 'class': 'cbi-input-select', 'style': 'width:250px;' }, [
 			E('option', { 'value': '2', 'selected': m.cellLockType !== 0 ? '' : null }, _('Prefer Primary Carrier + Keep CA (Recommended)')),
 			E('option', { 'value': '0', 'selected': m.cellLockType === 0 ? '' : null }, _('Strict Single-Sector Lock (Disables Inter-Freq CA)'))
@@ -108,14 +120,36 @@ return view.extend({
 		}
 
 		function updateBanner(modem) {
-			var txt = modem.cellLocked
+			var lockKnown = modem && !modem.modemInitializing && !modem.telemetryStale && modem.cellLockKnown === true;
+			var locked = lockKnown && modem.cellLocked;
+			var txt = !lockKnown
+				? ((res[0] && res[0].telemetryError) || _('Modem lock status unavailable'))
+				: locked
 				? (_('Locked ARFCN ') + modem.cellLockArfcn + (modem.cellLockFreqOnly ? _(' (Auto best PCI)') : (' · PCI ' + modem.cellLockPci)) + (modem.cellLockPersist ? _(' - Persistent across reboot') : ''))
-				: _('Free selection mode (unlocked; seamless handover & automatic CA)');
-			dom.content(lockStateBanner, E('div', { 'class': 'alert-message ' + (modem.cellLocked ? 'warning' : 'notice') }, [
+				: _('Free selection mode (unlocked)');
+			dom.content(lockStateBanner, E('div', { 'class': 'alert-message ' + (locked ? 'warning' : 'notice') }, [
 				E('strong', {}, _('Current Lock Policy: ')), txt
 			]));
 		}
-		updateBanner(m);
+		updateBanner(res[0] && res[0].modem);
+
+		function syncModem() {
+			return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(d) {
+				if (!d.modem) throw new Error(_('Modem lock status unavailable'));
+				updateBanner(d.modem);
+				var enabled = d.modem.nrBandsLocked || [];
+				Object.keys(chkMap).forEach(function(k) {
+					chkMap[k].checked = !chkMap[k].disabled && enabled.indexOf(k) >= 0;
+				});
+				syncCardStyles();
+			});
+		}
+
+		function fillCell(c, withPci) {
+			ratSel.value = String(c.act);
+			arfcnInput.value = String(c.arfcn);
+			pciInput.value = withPci ? String(c.pci) : '';
+		}
 
 		function renderScanList(scanObj) {
 			var cells = (scanObj && Array.isArray(scanObj.cells)) ? scanObj.cells : [];
@@ -136,46 +170,49 @@ return view.extend({
 				]));
 			} else {
 				cells.forEach(function(c) {
+					var live = c.source === 'live';
+					var canLock = lockControlsReady && live && (c.act === 7 || c.act === 11)
+						&& Number.isInteger(c.arfcn) && c.arfcn > 0 && Number.isInteger(c.pci);
 					tbl.appendChild(E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td' }, [
 							E('span', { 'class': 'air6-btag', 'style': 'margin-right:6px;' }, c.band || 'NR'),
-							c.freqMhz ? E('span', { 'style': 'opacity:0.8;font-size:12px;' }, c.freqMhz + ' MHz') : ''
+							c.freqMhz > 0 ? E('span', { 'style': 'opacity:0.8;font-size:12px;' }, c.freqMhz + ' MHz') : ''
 						]),
-						E('td', { 'class': 'td', 'style': 'font-family:monospace;' }, 'ARFCN ' + c.arfcn + (c.bwMhz ? (' · ' + c.bwMhz + 'MHz') : '')),
+						E('td', { 'class': 'td', 'style': 'font-family:monospace;' }, 'ARFCN ' + c.arfcn + (c.bwMhz > 0 ? (' · ' + (c.bwEstimated ? '≈' : '') + c.bwMhz + ' MHz') : '')),
 						E('td', { 'class': 'td', 'style': 'font-family:monospace;font-weight:700;' }, 'PCI ' + c.pci),
 						E('td', { 'class': 'td' }, [
 							rsrpBadge(c.rsrp),
 							E('span', { 'style': 'font-family:monospace;font-size:12px;' }, c.sinr != null ? ('SINR ' + c.sinr + ' dB') : '--')
 						]),
-						E('td', { 'class': 'td' }, c.isServing
-							? E('span', { 'class': 'air6-spill', 'style': 'background:rgba(16,185,129,0.16);color:#10b981;' }, _('* Serving'))
-							: E('span', { 'class': 'air6-spill', 'style': 'background:rgba(148,163,184,0.14);opacity:0.8;' }, _('Neighbor'))),
+						E('td', { 'class': 'td' }, live && (c.isServing || c.isScc)
+							? E('span', { 'class': 'air6-spill', 'style': 'background:rgba(16,185,129,0.16);color:#10b981;' }, c.isServing ? _('* Serving') : _('Active SCC'))
+							: E('span', { 'class': 'air6-spill', 'style': 'background:rgba(148,163,184,0.14);opacity:0.8;' }, live ? _('Neighbor') : _('Earlier scan'))),
 						E('td', { 'class': 'td' }, [
 							E('button', {
 								'class': 'btn cbi-button',
+								'disabled': canLock ? null : '',
 								'style': 'margin-right:6px;',
 								'click': function() {
-									arfcnInput.value = String(c.arfcn);
-									pciInput.value = '';
+									fillCell(c, false);
 									ui.addNotification(null, E('p', _('Filled ARFCN ') + c.arfcn + _(' (ARFCN only); click \'Apply ARFCN / Cell Lock\' to activate')), 'info');
 								}
 							}, _('Fill ARFCN')),
 							E('button', {
 								'class': 'btn cbi-button cbi-button-apply',
+								'disabled': canLock ? null : '',
 								'click': ui.createHandlerFn(this, function() {
-									arfcnInput.value = String(c.arfcn);
-									pciInput.value = String(c.pci);
+									fillCell(c, true);
 									return postApi({
 										action: 'set_cell_lock',
 										unlock: false,
-										act: c.act || 11,
+										act: c.act,
 										arfcn: String(c.arfcn),
 										pci: String(c.pci),
 										lockType: parseInt(ltypeSel.value, 10),
 										persist: persistChk.checked
 									}).then(function(r) {
 										ui.addNotification(null, E('p', r.message || _('Locked target cell')), 'info');
-										return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+										return syncModem();
 									}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 								})
 							}, _('Lock This PCI'))
@@ -189,7 +226,7 @@ return view.extend({
 
 		var bandGrid = E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:8px;margin:10px 0;' });
 		BAND_LIST.forEach(function(item) {
-			var isSup = !!supSet[item.code];
+			var isSup = bandControlsReady && !!supSet[item.code];
 			var cb = E('input', {
 				'type': 'checkbox',
 				'checked': (isSup && lockedSet[item.code]) ? '' : null,
@@ -203,7 +240,7 @@ return view.extend({
 			}, [
 				cb,
 				E('span', { 'class': 'air6-btag' }, item.code.toLowerCase()),
-				E('span', { 'style': 'font-size:12.5px;' }, _(item.desc) + (!isSup ? _(' (reboot to activate)') : ''))
+				E('span', { 'style': 'font-size:12.5px;' }, _(item.desc))
 			]);
 			cardMap[item.code] = card;
 			bandGrid.appendChild(card);
@@ -213,13 +250,11 @@ return view.extend({
 		PRESETS.forEach(function(p) {
 			presetBtns.appendChild(E('button', {
 				'class': 'btn cbi-button',
+				'disabled': !bandControlsReady || !p.bands.every(function(b) { return !!supSet[b]; }) ? '' : null,
 				'click': ui.createHandlerFn(this, function() {
-					var avail = p.bands.filter(function(b) { return !!supSet[b]; });
-					if (avail.length === 0) avail = p.bands;
-					Object.keys(chkMap).forEach(function(k) { chkMap[k].checked = avail.indexOf(k) !== -1; });
-					syncCardStyles();
-					return postApi({ action: 'set_bandlock', reset: false, bands: avail }).then(function(r) {
+					return postApi({ action: 'set_bandlock', reset: false, bands: p.bands }).then(function(r) {
 						ui.addNotification(null, E('p', r.message || _('Band preset applied')), 'info');
+						return syncModem();
 					}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 				})
 			}, _(p.name)));
@@ -232,24 +267,28 @@ return view.extend({
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('5G SA Band Mask & Carrier Presets')),
+				!bandControlsReady ? E('p', {}, _('Band capabilities or the current mask could not be read. Refresh to try again.')) : '',
 				presetBtns,
 				bandGrid,
 				E('div', { 'style': 'display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
+						'disabled': !bandControlsReady ? '' : null,
 						'click': ui.createHandlerFn(this, function() {
-							var picked = Object.keys(chkMap).filter(function(k) { return chkMap[k].checked; });
+							var picked = Object.keys(chkMap).filter(function(k) { return !chkMap[k].disabled && chkMap[k].checked; });
 							if (picked.length === 0) {
 								ui.addNotification(null, E('p', _('Please select at least 1 5G band')), 'warning');
 								return;
 							}
 							return postApi({ action: 'set_bandlock', reset: false, bands: picked }).then(function(r) {
 								ui.addNotification(null, E('p', r.message || _('5G band mask updated')), 'info');
+								return syncModem();
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
 					}, _('Save & Apply Selected Bands')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-reset',
+						'disabled': !bandControlsReady ? '' : null,
 						'click': ui.createHandlerFn(this, function() {
 							return postApi({ action: 'set_bandlock', reset: true, bands: [] }).then(function(r) {
 								ui.addNotification(null, E('p', r.message || _('Restored default full-band mask')), 'info');
@@ -261,13 +300,17 @@ return view.extend({
 			]),
 
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Lock Frequency (NR-ARFCN) / Physical Cell (PCI)')),
+				E('h3', {}, _('Lock Frequency / Physical Cell (PCI)')),
 				E('div', { 'class': 'cbi-value' }, [
-					E('label', { 'class': 'cbi-value-title' }, _('Target NR-ARFCN')),
+					E('label', { 'class': 'cbi-value-title' }, _('Target radio technology')),
+					E('div', { 'class': 'cbi-value-field' }, ratSel)
+				]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Target ARFCN')),
 					E('div', { 'class': 'cbi-value-field' }, [ arfcnInput, E('span', { 'style': 'margin-left:8px;opacity:0.72;font-size:12px;' }, _('e.g. n41 504990/533070, n78 627264/633984')) ])
 				]),
 				E('div', { 'class': 'cbi-value' }, [
-					E('label', { 'class': 'cbi-value-title' }, _('Physical Cell ID PCI (0-1007)')),
+					E('label', { 'class': 'cbi-value-title' }, _('Physical Cell ID (LTE 0-503, NR 0-1007)')),
 					E('div', { 'class': 'cbi-value-field' }, [ pciInput, E('span', { 'style': 'margin-left:8px;opacity:0.72;font-size:12px;' }, _('Leave blank to lock ARFCN only and attach to strongest PCI')) ])
 				]),
 				E('div', { 'class': 'cbi-value' }, [
@@ -280,28 +323,30 @@ return view.extend({
 				E('div', { 'style': 'display:flex;gap:10px;margin-top:10px;' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
+						'disabled': lockControlsReady ? null : '',
 						'click': ui.createHandlerFn(this, function() {
 							return postApi({
 								action: 'set_cell_lock',
 								unlock: false,
-								act: 11,
+								act: parseInt(ratSel.value, 10),
 								arfcn: arfcnInput.value.trim(),
 								pci: pciInput.value.trim(),
 								lockType: parseInt(ltypeSel.value, 10),
 								persist: persistChk.checked
 							}).then(function(r) {
 								ui.addNotification(null, E('p', r.message || _('Cell lock applied')), 'info');
-								return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+								return syncModem();
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
 					}, _('Apply ARFCN / Cell Lock')),
 					E('button', {
 						'class': 'btn cbi-button cbi-button-reset',
+						'disabled': lockControlsReady ? null : '',
 						'click': ui.createHandlerFn(this, function() {
 							return postApi({ action: 'set_cell_lock', unlock: true }).then(function(r) {
 								pciInput.value = '';
 								ui.addNotification(null, E('p', r.message || _('Cell lock released; free selection restored')), 'info');
-								return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000).then(function(x){ return x.json(); }).then(function(d){ if (d.modem) updateBanner(d.modem); });
+								return syncModem();
 							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 						})
 					}, _('Release Cell Lock'))
@@ -316,8 +361,8 @@ return view.extend({
 							'class': 'btn cbi-button',
 							'click': ui.createHandlerFn(this, function() {
 								return getApi('/cgi-bin/air6-modem-api?action=cell_scan&mode=fast', 20000)
-									.then(function(r){ return r.json(); })
-									.then(function(d){ renderScanList(d.scan || {}); });
+									.then(function(d){ renderScanList(d.scan || {}); })
+									.catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
 							})
 						}, _('Fast Neighbor Scan (Non-Disruptive)')),
 						E('button', {
@@ -331,6 +376,7 @@ return view.extend({
 						}, _('Full-Band Deep Scan (~15s)'))
 					])
 				]),
+				res[1] && res[1].scanError ? E('p', {}, res[1].scanError) : '',
 				scanTableBox
 			])
 		]);

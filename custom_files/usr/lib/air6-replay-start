@@ -1,22 +1,45 @@
 #!/bin/sh
 set -u
+boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+status_file=/var/run/air6-replay.status.json
+storage_pending=/var/run/air6-replay.storage-pending
+roaming_hold=/var/run/air6-replay.roaming-hold
 rm -f /var/run/air6-replay.ready /var/run/air6-replay.completed
 for _w in $(seq 1 15); do
 	[ -e /tmp/air6-storage.ready ] && break
 	sleep 1
 done
-[ -e /tmp/air6-storage.ready ] || exit 1
-boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
-/bin/sh /usr/lib/air6-nr/start.sh
-nr=$?
-if [ "$(uci -q get network.wan.disabled 2>/dev/null)" != "1" ] && ! ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then
-	ifup wan >/dev/null 2>&1 || true
+if [ ! -e /tmp/air6-storage.ready ]; then
+	printf '{"boot_id":"%s","phase":"waiting_storage","nr_exit":null,"wan_start_exit":null}\n' "$boot" > "$status_file"
+	printf '%s\n' "$boot" > "$storage_pending"
+	logger -t air6-replay 'Storage not ready; waiting for the watchdog retry'
+	exit 1
 fi
-wan=0
-printf '{"boot_id":"%s","nr_exit":%s,"wan_start_exit":%s}\n' "$boot" "$nr" "$wan" >/var/run/air6-replay.status.json
-printf '%s\n' "$boot" >/var/run/air6-replay.completed
-if [ "$nr" -eq 0 ] || ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then
+rm -f "$storage_pending"
+nr=null
+wan=null
+phase=attempted
+wan_disabled() {
+	[ "$(uci -q get network.wan.disabled 2>/dev/null)" = "1" ]
+}
+if wan_disabled; then
+	phase=wan_disabled
+else
+	/bin/sh /usr/lib/air6-nr/start.sh
+	nr=$?
+	if wan_disabled; then
+		phase=wan_disabled
+	elif [ "$(cat "$roaming_hold" 2>/dev/null)" = "$boot" ]; then
+		phase=roaming_hold
+	elif ! ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then
+		ifup wan >/dev/null 2>&1
+		wan=$?
+	fi
+fi
+printf '{"boot_id":"%s","phase":"%s","nr_exit":%s,"wan_start_exit":%s}\n' "$boot" "$phase" "$nr" "$wan" > "$status_file"
+if ! wan_disabled && { [ -f "/data/air6-nr/$boot/completed" ] || [ -e /data/air6-nr/disabled ] || [ -e /etc/air6-nr.disabled ]; }; then
 	printf '%s\n' "$boot" >/var/run/air6-replay.ready
 fi
+printf '%s\n' "$boot" >/var/run/air6-replay.completed
 logger -t air6-replay "QWRT 5G replay finished nr=$nr"
 exit 0

@@ -33,27 +33,42 @@ balance_t830_irqs_and_rps() {
 	sysctl -w vm.dirty_writeback_centisecs=1500 >/dev/null 2>&1 || true
 	sysctl -w kernel.printk="4 4 1 7" >/dev/null 2>&1 || true
 
-	# MediaTek Official MT6990_CPE 4-Core Hardware Interrupt & NAPI Kthread Isolation:
+	# T830 CPU layout used by this profile:
 	# CPU0 (1): DPMAIF_AP + eMMC + USB3 + PCIe MSI top-half
-	# CPU1 (2): MT6990 Frame Engine RX (hwirq 432) + [napi/mtk_eth-*] (100% L1/L2 cache local!)
+	# CPU1 (2): MT6990 Frame Engine RX (hwirq 432) + [napi/mtk_eth-*]
 	# CPU2 (4): MT7990 Wi-Fi 7 [mt76-tx phy0] + [napi/phy0-*] primary Wi-Fi 7 MLO engine
 	# CPU3 (8): MED_RX_IRQ (5G HW DL Engine, hwirq 488) + CCIF_AP_DATA + [dpmaif_rx_push] + Ethernet TX (hwirq 440)
 	if [ -r /proc/interrupts ]; then
-		local line irq mask
-		while IFS= read -r line; do
-			irq=$(printf '%s' "$line" | sed -n 's/^[[:space:]]*\([0-9][0-9]*\):.*/\1/p')
-			[ -n "$irq" ] && [ -w "/proc/irq/$irq/smp_affinity" ] || continue
+		local line irq hwirq reported_hwirq mask
+		# /proc/interrupts has one counter column per online CPU before the chip and hwirq.
+		awk '
+			NR == 1 {
+				for (i = 1; i <= NF; i++) if ($i ~ /^CPU[0-9]+$/) cpus++
+			}
+			$1 ~ /^[0-9]+:$/ {
+				id = $1
+				sub(/:$/, "", id)
+				hwirq = (cpus && $(cpus + 3) ~ /^[0-9]+$/) ? $(cpus + 3) : "-"
+				print id, hwirq, $0
+			}
+		' /proc/interrupts | while read -r irq reported_hwirq line; do
+			[ -w "/proc/irq/$irq/smp_affinity" ] || continue
 			mask=""
 			case "$line" in
 				*DPMAIF*|*11230000.mmc*|*11201000.usb*) mask="1" ;;
-				*432*15100000.ethernet*) mask="2" ;;
-				*440*15100000.ethernet*) mask="8" ;;
-				*15100000.ethernet*|*mtk_eth*) mask="2" ;;
+				*15100000.ethernet*)
+					hwirq="$reported_hwirq"
+					if [ -r "/sys/kernel/irq/$irq/hwirq" ] && read -r reported_hwirq < "/sys/kernel/irq/$irq/hwirq"; then
+						case "$reported_hwirq" in ''|*[!0-9]*) ;; *) hwirq="$reported_hwirq" ;; esac
+					fi
+					case "$hwirq" in 440) mask="8" ;; *) mask="2" ;; esac
+					;;
+				*mtk_eth*) mask="2" ;;
 				*mt7996*|*mt7990*|*wed*|*wifi*) mask="4" ;;
 				*MED_RX*|*CCIF_AP*|*MBOX_ISR*) mask="8" ;;
 			esac
 			[ -n "$mask" ] && echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
-		done < /proc/interrupts
+		done
 	fi
 
 	# Pin threaded NAPI & MT76/DPMAIF kernel worker threads across CPU1 / CPU2 / CPU3
@@ -84,10 +99,8 @@ balance_t830_irqs_and_rps() {
 		done
 	fi
 
-	# MT7990 (mt7996e) Proprietary WA/WM MCU & Dual-PCIe Gen3x2 + HS400 eMMC Tuning
+	# MT7990 threaded polling, PCIe and eMMC performance settings.
 	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/napi_threaded ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/napi_threaded 2>/dev/null || true
-	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf ] && echo 0 > /sys/kernel/debug/ieee80211/phy0/mt76/vow_atf 2>/dev/null || true
-	[ -w /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf ] && echo 1 > /sys/kernel/debug/ieee80211/phy0/mt76/implicit_txbf 2>/dev/null || true
 	[ -w /sys/module/pcie_aspm/parameters/policy ] && echo performance > /sys/module/pcie_aspm/parameters/policy 2>/dev/null || true
 	local pdev
 	for pdev in /sys/bus/pci/devices/*; do
@@ -104,9 +117,10 @@ balance_t830_irqs_and_rps() {
 	for netpath in /sys/class/net/*; do
 		[ -e "$netpath" ] || continue
 		dev="${netpath##*/}"
-		ethtool -K "$dev" rx-gro-list off 2>/dev/null || true
 		case "$dev" in
 			ccmni*)
+				# The GRO fraglist forwarding workaround is specific to cellular netdevs.
+				ethtool -K "$dev" rx-gro-list off 2>/dev/null || true
 				echo 2500 > "$netpath/tx_queue_len" 2>/dev/null || true
 				sysctl -w "net.ipv6.conf.$dev.accept_ra=2" >/dev/null 2>&1 || true
 				for q in "$netpath"/queues/rx-*; do
@@ -115,11 +129,9 @@ balance_t830_irqs_and_rps() {
 					echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
 				done
 				;;
-			air6-mld*|ap-mld*|phy*-ap*|wlan*|ra*)
+			air6-mld*|air6-5g|ap-mld*|phy*-ap*|wlan*|ra*)
 				echo 2000 > "$netpath/tx_queue_len" 2>/dev/null || true
 				[ -w "$netpath/threaded" ] && echo 1 > "$netpath/threaded" 2>/dev/null || true
-				[ -w "$netpath/brport/multicast_to_unicast" ] && echo 0 > "$netpath/brport/multicast_to_unicast" 2>/dev/null || true
-				[ -w "$netpath/brport/hairpin_mode" ] && echo 0 > "$netpath/brport/hairpin_mode" 2>/dev/null || true
 				for q in "$netpath"/queues/rx-*; do
 					[ -d "$q" ] || continue
 					echo 6 > "$q/rps_cpus" 2>/dev/null || true
@@ -470,7 +482,7 @@ EODHCPD
 	# 2. Permanent fw4 MSS 1360 drop-in
 	mkdir -p /usr/share/nftables.d/chain-pre/mangle_forward /usr/share/nftables.d/chain-pre/mangle_postrouting
 	if [ "$mss_clamp" -eq 1 ]; then
-		printf 'tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G GTP/Clash bidirectional MSS clamp";\n' > /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft
+		printf 'iifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G WAN ingress MSS clamp";\n' > /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft
 		printf 'oifname "ccmni*" tcp flags & (syn | rst) == syn tcp option maxseg size 1361-65535 tcp option maxseg size set 1360 comment "Air6 5G WAN output MSS clamp";\n' > /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
 	else
 		rm -f /usr/share/nftables.d/chain-pre/mangle_forward/10-air6-mss-clamp.nft /usr/share/nftables.d/chain-pre/mangle_postrouting/10-air6-mss-clamp.nft
@@ -577,6 +589,9 @@ EOF
 	# Retire redundant/flash-wearing daemons (emdlogger1 85MB VSZ, per-packet nft-qos monitor, NAND ubihealthd)
 	local bsvc
 	for bsvc in mdlogger nft-qos ubihealthd packet_steering; do
+		if [ "$bsvc" = packet_steering ] && [ "$smp_rps" -ne 1 ]; then
+			continue
+		fi
 		if [ -x "/etc/init.d/$bsvc" ]; then
 			/etc/init.d/"$bsvc" stop >/dev/null 2>&1 || true
 			/etc/init.d/"$bsvc" disable >/dev/null 2>&1 || true
@@ -585,12 +600,6 @@ EOF
 	for _qt in "ip nft-qos-monitor" "inet nft-qos-monitor" "ip nft-qos-dynamic" "inet nft-qos-dynamic" "ip nft-qos-static" "inet nft-qos-static"; do
 		nft delete table $_qt 2>/dev/null || true
 	done
-	rm -rf /root/air6-bootlogs 2>/dev/null || true
-	if [ -x /etc/init.d/air6-netwatch ]; then
-		/etc/init.d/air6-netwatch enable >/dev/null 2>&1 || true
-		/etc/init.d/air6-netwatch start >/dev/null 2>&1 || true
-	fi
-
 	# Ensure /mnt/usb Samba isolation, uhttpd DNS-rebinding shield, and ttyd WebSocket origin check
 	mkdir -p /mnt/usb && chmod 755 /mnt/usb
 	if [ -f /etc/config/samba4 ] && [ "$(uci -q get samba4.@sambashare[0].path 2>/dev/null)" = "/mnt" ]; then
@@ -610,45 +619,25 @@ EOF
 		/etc/init.d/ttyd reload >/dev/null 2>&1 || true
 	fi
 
-	# Always guarantee fast IPv4 upstream DNS in resolv.conf.auto
-	mkdir -p /tmp/resolv.conf.d
-	touch /tmp/resolv.conf.d/resolv.conf.auto
-	if ! grep -qE '^nameserver (223\.5\.5\.5|119\.29\.29\.29)' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null; then
-		printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\n' >> /tmp/resolv.conf.d/resolv.conf.auto
-	fi
+	apply_dns_defaults "$oc_on" "$dns_cache" "$fa_auto"
+}
 
-	local dns_changed=0 want_cs="150" want_ttl="0" want_fa="0"
-	for dkv in "noping:1" "authoritative:1"; do
-		local dk="${dkv%%:*}" dv="${dkv#*:}"
-		if [ "$(uci -q get dhcp.@dnsmasq[0].$dk 2>/dev/null)" != "$dv" ]; then
-			uci -q set "dhcp.@dnsmasq[0].$dk=$dv"
-			dns_changed=1
-		fi
-	done
-	if [ "$oc_on" -eq 0 ]; then
-		if [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] && \
-		   uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#'; then
-			uci -q delete dhcp.@dnsmasq[0].server
-			uci -q set dhcp.@dnsmasq[0].noresolv='0'
-			dns_changed=1
-		fi
-		if [ "$dns_cache" -eq 1 ]; then
-			want_cs="4096"
-			want_ttl="0"
-		fi
-		if [ "$fa_auto" -eq 1 ] && [ "$(uci -q get dhcp.lan.ra 2>/dev/null)" = "disabled" ]; then
-			want_fa="1"
-		fi
-		for kv in "cachesize:$want_cs" "min_cache_ttl:$want_ttl" "rebind_protection:0" "nonegcache:1" "filter_aaaa:$want_fa"; do
-			local k="${kv%%:*}" v="${kv#*:}"
-			if [ "$(uci -q get dhcp.@dnsmasq[0].$k 2>/dev/null)" != "$v" ]; then
-				uci -q set "dhcp.@dnsmasq[0].$k=$v"
-				dns_changed=1
-			fi
-		done
+apply_dns_defaults() {
+	local dns_changed=0
+	[ "$1" -eq 0 ] || return 0
+	uci -q get 'dhcp.@dnsmasq[0]' >/dev/null 2>&1 || return 0
+	[ -z "$(uci -q changes dhcp)" ] || return 0
+	if [ "$2" -eq 1 ] && ! uci -q get 'dhcp.@dnsmasq[0].cachesize' >/dev/null 2>&1 &&
+	   uci -q set 'dhcp.@dnsmasq[0].cachesize=4096'; then
+		dns_changed=1
 	fi
-	if [ "$dns_changed" -eq 1 ]; then
-		uci -q commit dhcp
+	if [ "$3" -eq 1 ] && [ "$(uci -q get network.lan.ipv6 2>/dev/null)" = "0" ] &&
+	   [ "$(uci -q get dhcp.lan.ra 2>/dev/null)" = "disabled" ] &&
+	   ! uci -q get 'dhcp.@dnsmasq[0].filter_aaaa' >/dev/null 2>&1 &&
+	   uci -q set 'dhcp.@dnsmasq[0].filter_aaaa=1'; then
+		dns_changed=1
+	fi
+	if [ "$dns_changed" -eq 1 ] && uci -q commit dhcp; then
 		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 	fi
 }

@@ -45,6 +45,9 @@ return view.extend({
 		});
 		var keepChk = E('input', { 'type': 'checkbox', 'checked': 'checked' });
 		var lastCheck = null;
+		function canUpgrade(d) {
+			return d.upgradeEnabled !== false && !d.trialActive && !d.running && /^[ab]$/.test(d.activeSlot);
+		}
 
 		function renderTrial(d) {
 			if (!d.trialActive) {
@@ -58,7 +61,7 @@ return view.extend({
 				E('div', {}, [
 					E('strong', {}, _('A/B OTA Trial Mode Active')),
 					E('div', { 'style': 'margin-top:4px;font-size:12.5px;' },
-						_('You are booted on the newly updated slot with automatic rollback armed. Confirm once networking looks good, or roll back immediately.'))
+						_('Confirm this trial or roll back before starting another upgrade.'))
 				]),
 				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;' }, [
 					E('button', {
@@ -86,13 +89,14 @@ return view.extend({
 		}
 
 		function renderInfo(d) {
-			var curSlot = 'Slot ' + String(d.activeSlot || 'b').toUpperCase();
-			var tgtSlot = 'Slot ' + String(d.targetSlot || 'a').toUpperCase();
+			var slotStatus = d.activeSlot && d.targetSlot
+				? 'Slot ' + d.activeSlot.toUpperCase() + ' → Slot ' + d.targetSlot.toUpperCase()
+				: _('Unknown active slot. OTA is unavailable.');
 			var rows = [
 				[_('Current Firmware Version'), 'v' + (d.version || '--') + ' (Build ' + (d.buildCode || '--') + ')'],
 				[_('Linux Kernel & Board'), 'Linux ' + (d.kernel || '6.18.65') + ' / ' + (d.board || 'SoftBank Air6')],
-				[_('Active / Standby OTA Slot'), curSlot + '  →  ' + tgtSlot + ' (' + _('Zero-Brick A/B Target') + ')'],
-				[_('Baseband Runtime State'), d.modemStatus || _('Native V86.P56 Full-Band ROM')],
+				[_('Active / Standby OTA Slot'), slotStatus],
+				[_('Baseband Runtime State'), d.modemStatus || _('Unavailable')],
 				[_('OTA Repository'), E('a', { 'href': 'https://github.com/' + (d.repo || 'Angrtoy/openwrt'), 'target': '_blank', 'rel': 'noopener' }, 'github.com/' + (d.repo || 'Angrtoy/openwrt'))]
 			];
 			dom.content(infoBox, E('table', { 'class': 'table' }, rows.map(function(r) {
@@ -108,7 +112,7 @@ return view.extend({
 				dom.content(remoteBox, E('p', { 'style': 'opacity:0.75;' }, _('Click "Check for Updates" to query the latest release from GitHub (with automatic mirror fallback).')));
 				return;
 			}
-			if (!chk.ok) {
+			if (!chk.ok || !/^[ab]$/.test(chk.targetSlot)) {
 				dom.content(remoteBox, E('div', { 'class': 'alert-message danger' }, chk.error || _('Failed to check for updates')));
 				return;
 			}
@@ -130,7 +134,7 @@ return view.extend({
 				]),
 				E('p', { 'style': 'font-size:12.5px;opacity:0.82;font-family:monospace;margin:4px 0 8px 0;' },
 					'v' + rem.version + ' (Build ' + rem.buildCode + ') · ' + (rem.releasedAt || '') +
-					' · ' + _('Target') + ': Slot ' + String(chk.targetSlot || 'a').toUpperCase() +
+					' · ' + _('Target') + ': Slot ' + chk.targetSlot.toUpperCase() +
 					' · ' + fmtSize(asset.size) + ' · ' + _('Source') + ': ' + (chk.mirrorUsed || 'direct')),
 				notes.length ? E('ul', { 'style': 'margin:6px 0 12px 18px;line-height:1.6;' }, notes.map(function(ln) {
 					return E('li', {}, ln);
@@ -142,10 +146,12 @@ return view.extend({
 					]),
 					E('button', {
 						'class': 'btn cbi-button ' + (isNew ? 'cbi-button-apply' : 'cbi-button-action'),
+						'disabled': canUpgrade(st) ? null : 'disabled',
 						'click': ui.createHandlerFn(self, function() {
+							if (!canUpgrade(st) || st.targetSlot !== chk.targetSlot) return refreshStatus();
 							var msg = isNew
-								? _('Download and flash v%s to standby Slot %s, then reboot with 10-minute auto-rollback protection?').format(rem.version, String(chk.targetSlot || 'a').toUpperCase())
-								: _('Reinstall v%s onto standby Slot %s and reboot with 10-minute auto-rollback protection?').format(rem.version, String(chk.targetSlot || 'a').toUpperCase());
+								? _('Download and flash v%s to standby Slot %s, then reboot with 10-minute auto-rollback protection?').format(rem.version, chk.targetSlot.toUpperCase())
+								: _('Reinstall v%s onto standby Slot %s and reboot with 10-minute auto-rollback protection?').format(rem.version, chk.targetSlot.toUpperCase());
 							if (!window.confirm(msg)) return;
 							return callUpgrade(urlInput.value.trim(), keepChk.checked, !isNew).then(function(r) {
 								if (!r || !r.ok) throw new Error((r && r.error) || _('Failed to start OTA upgrade'));
@@ -182,9 +188,12 @@ return view.extend({
 		function refreshStatus() {
 			return callStatus().then(function(d) {
 				if (!d) return;
+				var upgradeChanged = canUpgrade(st) !== canUpgrade(d) || st.targetSlot !== d.targetSlot;
+				st = d;
 				renderTrial(d);
 				renderInfo(d);
 				renderProgress(d);
+				if (upgradeChanged) renderRemote(lastCheck);
 			}).catch(function() {});
 		}
 

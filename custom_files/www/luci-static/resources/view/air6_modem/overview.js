@@ -118,14 +118,20 @@ function getApi(url, timeoutMs) {
 	});
 }
 
+function readTelemetry(res) {
+	var data = res.json() || {};
+	if (!res.ok || !data.modem) throw new Error(data.error || _('Modem telemetry unavailable'));
+	return data;
+}
+
 function postApi(payload) {
 	return request.post('/cgi-bin/air6-modem-api', JSON.stringify(payload), {
 		headers: authHeaders({ 'Content-Type': 'application/json' }),
-		timeout: 25000
+		timeout: 45000
 	}).then(function(res) {
 		var d = {};
 		try { d = res.json(); } catch (e) {}
-		if (!res.ok || d.ok === false)
+		if (!res.ok || d.ok !== true)
 			throw new Error(d.error || (_('Request failed') + ' (' + res.status + ')'));
 		return d;
 	});
@@ -149,7 +155,7 @@ function kvChip(k, v, mono, copyLabel) {
 }
 
 function signalBarsEl(bars, registered) {
-	var n = registered ? Math.max(1, Math.min(5, parseInt(bars, 10) || 4)) : 0;
+	var n = registered ? Math.max(0, Math.min(5, parseInt(bars, 10) || 0)) : 0;
 	var color = n >= 4 ? '#10b981' : (n >= 2 ? '#3b82f6' : '#f59e0b');
 	var heights = [5, 8, 11, 13.5, 16];
 	return E('span', { 'class': 'air6-sigbars' }, heights.map(function(h, idx) {
@@ -205,8 +211,8 @@ function meterRow(name, valStr, meta) {
 return view.extend({
 	load: function() {
 		return getApi('/cgi-bin/air6-modem-api?action=telemetry&force=1', 10000)
-			.then(function(r) { return r.json(); })
-			.catch(function() { return {}; });
+			.then(readTelemetry)
+			.catch(function(e) { return { telemetryError: e.message }; });
 	},
 
 	render: function(initial) {
@@ -221,16 +227,18 @@ return view.extend({
 		var lastData  = initial || {};
 
 		var initialModem = (initial && initial.modem) ? initial.modem : {};
-		var apnInput  = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:220px;', 'placeholder': _('Leave blank for auto (cmnet/3gnet/ctnet/cbnet)'), 'value': (initialModem.apn && initialModem.apn !== '自动匹配') ? initialModem.apn : '' });
-		var initPdp   = String(initialModem.pdpType || 'IPV4V6').toUpperCase();
+		var configuredApn = initialModem.configuredApn || (initialModem.apnPinned && initialModem.apn) || '';
+		var apnInput  = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:220px;', 'placeholder': _('Leave blank for auto (cmnet/3gnet/ctnet/cbnet)'), 'value': configuredApn });
+		var initPdp   = ({ '1': 'IP', '2': 'IPV6', '3': 'IPV4V6' })[initialModem.configuredPdpType]
+			|| String((configuredApn && initialModem.pdpType) || 'IPV4V6').toUpperCase();
 		var pdpSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:128px;margin-left:6px;' }, [
 			E('option', { 'value': 'IPV4V6', 'selected': (initPdp !== 'IP' && initPdp !== 'IPV6') ? '' : null }, 'IPv4/IPv6'),
 			E('option', { 'value': 'IP',     'selected': initPdp === 'IP'   ? '' : null }, 'IPv4'),
 			E('option', { 'value': 'IPV6',   'selected': initPdp === 'IPV6' ? '' : null }, 'IPv6')
 		]);
-		var apnUserInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:170px;', 'placeholder': _('Username (optional)'), 'value': initialModem.apnUser || '' });
+		var apnUserInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'style': 'width:170px;', 'placeholder': _('Username (optional)'), 'value': configuredApn ? (initialModem.apnUser || '') : '' });
 		var apnPassInput = E('input', { 'class': 'cbi-input-password', 'type': 'password', 'style': 'width:155px;margin-left:6px;', 'placeholder': initialModem.apnHasPassword ? _('Blank = keep current') : _('Password (optional)') });
-		var initAuth = String(initialModem.apnAuth != null ? initialModem.apnAuth : 0);
+		var initAuth = String(configuredApn && initialModem.apnAuth != null ? initialModem.apnAuth : 0);
 		var apnAuthSelect = E('select', { 'class': 'cbi-input-select', 'style': 'width:140px;margin-left:6px;' }, [
 			E('option', { 'value': '0', 'selected': (initAuth !== '1' && initAuth !== '2' && initAuth !== '3') ? '' : null }, _('None')),
 			E('option', { 'value': '1', 'selected': initAuth === '1' ? '' : null }, 'PAP'),
@@ -242,8 +250,18 @@ return view.extend({
 			E('option', { 'value': '19', 'selected': initialModem.ratCode == 19 ? '' : null }, _('5G NR Standalone Only (NR Only)')),
 			E('option', { 'value': '3',  'selected': initialModem.ratCode == 3  ? '' : null }, _('4G LTE Only'))
 		]);
-		var roamChk = E('input', { 'type': 'checkbox', 'checked': initialModem.dataRoaming !== false ? '' : null });
+		var roamChk = E('input', { 'type': 'checkbox', 'checked': initialModem.dataRoaming === true ? '' : null });
+		var savedApn = { apn: apnInput.value, pdpType: pdpSelect.value, username: apnUserInput.value, authType: apnAuthSelect.value };
+		var savedRoaming = roamChk.checked;
 		var pinInput = E('input', { 'class': 'cbi-input-password', 'type': 'password', 'placeholder': _('4-8 digit SIM PIN'), 'style': 'width:170px;margin-right:8px;' });
+
+		function submitPin(disableLock) {
+			return postApi({ action: 'set_mobile', subAction: 'pin', pin: pinInput.value.trim(), disablePinLock: disableLock }).then(function(r) {
+				pinInput.value = '';
+				ui.addNotification(null, E('p', r.message || _('SIM PIN setting updated')), 'info');
+				return refreshNow(true);
+			}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
+		}
 
 		function renderLive(data) {
 			lastData = data || {};
@@ -252,38 +270,51 @@ return view.extend({
 
 			var m = (data && data.modem) ? data.modem : {};
 			var sys = (data && data.system) ? data.system : {};
-			var carriers = Array.isArray(m.carriers) ? m.carriers : [];
+			var radioLive = !m.modemInitializing && !m.telemetryStale && !(data && data.telemetryError);
+			var rateLive = m.rateKnown === true && !(data && data.telemetryError);
+			var carriers = radioLive && Array.isArray(m.carriers) ? m.carriers : [];
+			var activeCarriers = m.registered
+				? carriers.filter(function(c) { return c.active === true && (c.role === 'PCC' || c.sccState === 2); }) : [];
 			var activeBands = {};
-			if (m.band && m.band !== '--') activeBands[String(m.band).toUpperCase()] = 'PCC';
-			carriers.forEach(function(c) {
-				if (c.band) activeBands[String(c.band).toUpperCase()] = c.role || 'CC';
+			activeCarriers.forEach(function(c) {
+				var band = String(c.band || '').toUpperCase();
+				if (band && (c.role === 'PCC' || !activeBands[band]))
+					activeBands[band] = c.role;
 			});
 
-			var sccs = carriers.slice(1);
+			var sccs = activeCarriers.filter(function(c) { return c.role !== 'PCC'; });
 			var weakScc = null;
 			for (var i = 0; i < sccs.length; i++) {
 				var c = sccs[i];
-				if (c.rsrp < 0 && c.rsrp <= -100 && (m.rsrp <= 0 || (m.rsrp - c.rsrp) >= 6 || c.rsrp <= -103)) {
+				if (m.carrierSignalCoherent && m.signalSource === 'edmfapp' && c.signalSource === 'edmfapp'
+					&& m.rsrp < 0 && c.rsrp <= -100 && ((m.rsrp - c.rsrp) >= 6 || c.rsrp <= -103)) {
 					weakScc = c;
 					break;
 				}
 			}
 
-			if (weakScc) {
-				var locked = Array.isArray(m.nrBandsLocked) && m.nrBandsLocked.length > 0
-					? m.nrBandsLocked.map(function(b){ return b.toUpperCase(); })
-					: carriers.map(function(x){ return x.band.toUpperCase(); });
-				var keepBands = locked.filter(function(b, idx){ return locked.indexOf(b) === idx && b !== weakScc.band.toUpperCase(); });
-				if (keepBands.length === 0 && m.band && m.band !== '--') keepBands = [m.band.toUpperCase()];
+			if (data && data.telemetryError) {
+				dom.content(warnBox, E('div', { 'class': 'alert-message warning' }, data.telemetryError));
+			} else if (m.telemetryStale && !m.modemInitializing) {
+				var age = m.sampleAgeSeconds;
+				dom.content(warnBox, E('div', { 'class': 'alert-message notice' },
+					age == null ? _('Modem sample unavailable') : (_('Modem sample age') + ' · ' + age + ' s')));
+			} else if (weakScc) {
+				var locked = m.nrBandCapabilitiesKnown && m.nrBandMaskKnown && Array.isArray(m.nrBandsLocked)
+					? m.nrBandsLocked.map(function(b){ return b.toUpperCase(); }) : [];
+				var primaryBand = String(m.band || '').toUpperCase();
+				var weakBand = weakScc.band.toUpperCase();
+				var keepBands = (primaryBand === weakBand || locked.indexOf(primaryBand) < 0 || locked.indexOf(weakBand) < 0)
+					? [] : locked.filter(function(b, idx){ return locked.indexOf(b) === idx && b !== weakBand; });
 
 				dom.content(warnBox, E('div', {
 					'class': 'alert-message warning',
 					'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'
 				}, [
 					E('div', {}, [
-						E('strong', {}, _('Weak SCC Jitter Alert: detected ') + weakScc.band + ' (' + weakScc.rsrp + ' dBm)' + _(' splitting traffic')),
+							E('strong', {}, _('Active secondary carrier has weak reception') + ' · ' + weakScc.band + ' (' + weakScc.rsrp + ' dBm)'),
 						E('div', { 'style': 'font-size:12.5px;margin-top:4px;' },
-							_('Weak edge secondary carriers often trigger HARQ retransmissions. Removing this band indoors can improve stability.'))
+							_('Check link stability under load before changing the band mask.'))
 					]),
 					keepBands.length > 0 ? E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
@@ -300,12 +331,18 @@ return view.extend({
 			}
 
 			// Top 4 KPI Cards
-			var rm = rsrpMeta(m.rsrp);
-			var sm = sinrMeta(m.sinr);
-			var qm = rsrqMeta(m.rsrq);
-			var modeBadge = carriers.length >= 2
-				? pillEl(carriers.length + _('CC CA') + ' · ' + (m.caTotalBwMhz || m.bwMhz || 0) + ' MHz', 'ok')
-				: pillEl(m.registered ? (m.badge || '5G SA') : (trDyn(m.simStatus) || _('Not Registered')), m.registered ? 'ok' : 'warn');
+			var rsrp = radioLive ? m.rsrp : null;
+			var sinr = radioLive ? m.sinr : null;
+			var rsrq = radioLive ? m.rsrq : null;
+			var rm = rsrpMeta(rsrp);
+			var sm = sinrMeta(sinr);
+			var qm = rsrqMeta(rsrq);
+			var modeBadge = m.modemInitializing
+				? pillEl(_('Modem initializing'), 'muted')
+				: !radioLive ? pillEl(_('Modem data unavailable'), 'muted')
+				: activeCarriers.length >= 2 && activeCarriers.some(function(c) { return c.role === 'PCC'; })
+				? pillEl(activeCarriers.length + _('CC CA') + (m.caTotalBwMhz > 0 ? (' · ' + (m.caTotalBwEstimated ? '≈' : '') + m.caTotalBwMhz + ' MHz') : ''), 'ok')
+				: pillEl(m.registered ? (m.badge || _('RAT unavailable')) : (trDyn(m.simStatus) || _('Registration unavailable')), m.registered ? 'ok' : 'warn');
 
 			dom.content(kpiBox, E('div', { 'class': 'air6-kpi-grid' }, [
 				// Card 1: Operator & Serving Cell
@@ -315,13 +352,13 @@ return view.extend({
 						modeBadge
 					]),
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;margin:2px 0;' }, [
-						signalBarsEl(m.signalBars, !!m.registered),
-						E('span', { 'style': 'font-size:18px;font-weight:800;letter-spacing:-0.01em;' }, trDyn(m.operatorShort || m.operator) || _('No SIM'))
+						signalBarsEl(m.signalBars, radioLive && !!m.registered),
+						E('span', { 'style': 'font-size:18px;font-weight:800;letter-spacing:-0.01em;' }, (radioLive && trDyn(m.operatorShort || m.operator)) || _('Operator unavailable'))
 					]),
 					E('div', { 'class': 'air6-kv-wrap' }, [
-						pillEl(trDyn(m.regStateText) || _('Waiting to Attach'), m.registered ? 'blue' : 'muted'),
-						(m.band && m.band !== '--') ? kvChip('', m.band + (m.bwMhz ? (' · ' + m.bwMhz + 'MHz') : ''), true) : '',
-						m.pci != null ? kvChip('PCI', m.pci, true) : ''
+						pillEl(radioLive ? (trDyn(m.regStateText) || _('Waiting to Attach')) : _('Radio state unavailable'), radioLive && m.registered ? 'blue' : 'muted'),
+						radioLive && m.carrierKnown ? kvChip('', m.band + (m.bwMhz ? (' · ' + (m.bwEstimated ? '≈' : '') + m.bwMhz + ' MHz') : ''), true) : '',
+						radioLive && m.carrierKnown && m.pci != null ? kvChip('PCI', m.pci, true) : ''
 					])
 				]),
 
@@ -329,12 +366,12 @@ return view.extend({
 				E('div', { 'class': 'air6-kpi-card' }, [
 					E('div', { 'class': 'air6-kpi-label' }, [
 						E('span', {}, _('Air-Interface Signal Quality')),
-						m.arfcn ? E('span', { 'class': 'air6-mono' }, 'ARFCN ' + m.arfcn) : ''
+						radioLive && m.carrierKnown && m.arfcn != null ? E('span', { 'class': 'air6-mono' }, 'ARFCN ' + m.arfcn) : ''
 					]),
 					E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
-						meterRow('RSRP', m.rsrp < 0 ? (m.rsrp + ' dBm') : '--', rm),
-						meterRow('SINR', m.sinr != null ? (m.sinr + ' dB') : '--', sm),
-						meterRow('RSRQ', m.rsrq != null ? (m.rsrq + ' dB') : '--', qm)
+						meterRow('RSRP', rsrp < 0 ? (rsrp + ' dBm') : '--', rm),
+						meterRow('SINR', sinr != null ? (sinr + ' dB') : '--', sm),
+						meterRow('RSRQ', rsrq != null ? (rsrq + ' dB') : '--', qm)
 					])
 				]),
 
@@ -347,12 +384,12 @@ return view.extend({
 					E('div', { 'class': 'air6-rate-split' }, [
 						E('div', { 'class': 'air6-rate-box' }, [
 							E('div', { 'style': 'font-size:11px;color:var(--a6-sub);' }, '↓ ' + _('Live Downlink')),
-							E('div', { 'style': 'font-size:16px;font-weight:800;margin-top:1px;' }, (m.dlMbps != null ? m.dlMbps : 0) + ' Mbps'),
+							E('div', { 'style': 'font-size:16px;font-weight:800;margin-top:1px;' }, rateLive && m.dlMbps != null ? m.dlMbps + ' Mbps' : '--'),
 							E('div', { 'style': 'font-size:11px;color:var(--a6-sub);' }, _('Peak ') + (m.peakDlMbps || 0) + ' M')
 						]),
 						E('div', { 'class': 'air6-rate-box' }, [
 							E('div', { 'style': 'font-size:11px;color:var(--a6-sub);' }, '↑ ' + _('Live Uplink')),
-							E('div', { 'style': 'font-size:16px;font-weight:800;margin-top:1px;' }, (m.ulMbps != null ? m.ulMbps : 0) + ' Mbps'),
+							E('div', { 'style': 'font-size:16px;font-weight:800;margin-top:1px;' }, rateLive && m.ulMbps != null ? m.ulMbps + ' Mbps' : '--'),
 							E('div', { 'style': 'font-size:11px;color:var(--a6-sub);' }, _('Peak ') + (m.peakUlMbps || 0) + ' M')
 						])
 					]),
@@ -367,31 +404,31 @@ return view.extend({
 					E('div', { 'class': 'air6-kpi-label' }, [
 						E('span', {}, _('Cellular WAN Interface')),
 						E('span', { 'class': 'air6-kv-wrap' }, [
-							pillEl(m.wanIface || 'ccmni1', m.wanIpv4 ? 'ok' : 'muted'),
-							kvChip('APN', m.apn || 'auto', true)
+							pillEl((!data.telemetryError && m.wanIface) || '--', !data.telemetryError && (m.wanIpv4 || m.wanIpv6) ? 'ok' : 'muted'),
+							kvChip('APN', radioLive && m.apn ? m.apn : '--', true)
 						])
 					]),
 					E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;margin:2px 0;' }, [
-						kvChip('IPv4', m.wanIpv4 || _('Pending'), true, 'WAN IPv4'),
+						kvChip('IPv4', (!data.telemetryError && m.wanIpv4) || '--', true, 'WAN IPv4'),
 						E('span', {
 							'class': 'air6-chip air6-copyable',
 							'style': 'max-width:100%;overflow:hidden;',
-							'title': m.wanIpv6 ? (_('Click to copy IPv6: ') + m.wanIpv6) : '',
-							'click': function() { if (m.wanIpv6) copyText(m.wanIpv6, 'WAN IPv6'); }
+							'title': !data.telemetryError && m.wanIpv6 ? (_('Click to copy IPv6: ') + m.wanIpv6) : '',
+							'click': function() { if (!data.telemetryError && m.wanIpv6) copyText(m.wanIpv6, 'WAN IPv6'); }
 						}, [
 							E('span', { 'class': 'air6-chip-k' }, 'IPv6'),
-							E('span', { 'class': 'air6-mono', 'style': 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, m.wanIpv6 || _('Disabled / IPv4 Only'))
+							E('span', { 'class': 'air6-mono', 'style': 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (!data.telemetryError && m.wanIpv6) || '--')
 						])
 					]),
 					E('div', { 'style': 'font-size:11.5px;color:var(--a6-sub);display:flex;justify-content:space-between;' }, [
-						E('span', {}, 'PDP: ' + (m.pdpType || 'IPV4V6')),
-						E('span', {}, 'MTU: ' + (m.wanMtu || 1432) + ' · MSS 1360')
+						E('span', {}, 'PDP: ' + ((radioLive && m.pdpType) || '--')),
+						E('span', {}, 'MTU: ' + ((!data.telemetryError && m.wanMtu) || '--'))
 					])
 				])
 			]));
 
 			// Band pills
-			var bandList = Array.isArray(m.nrBandsLocked) ? m.nrBandsLocked : [];
+			var bandList = radioLive && m.nrBandMaskKnown && Array.isArray(m.nrBandsLocked) ? m.nrBandsLocked : [];
 			var bandEls = bandList.length > 0 ? bandList.map(function(b) {
 				var code = String(b).toUpperCase();
 				var role = activeBands[code];
@@ -406,28 +443,29 @@ return view.extend({
 				'style': 'font-size:12px;font-weight:600;margin-left:6px;text-decoration:none;'
 			}, _('Band / Cell Lock ->')));
 
-			var pccMimo = (carriers[0] && carriers[0].mimo) ? carriers[0].mimo : '4x4 MIMO';
+			var pcc = carriers.find(function(c) { return c.role === 'PCC'; });
+			var pccMimo = (pcc && pcc.mimo) || '--';
 			var imsiDisp = showPrivacy ? (m.imsi || '--') : maskMid(m.imsi, 6, 4);
 			var iccidDisp = showPrivacy ? (m.iccid || '--') : maskMid(m.iccid, 6, 4);
 			var imeiDisp = showPrivacy ? (m.imei || '--') : maskMid(m.imei, 6, 3);
 
-			var lteList = Array.isArray(m.lteBandsSupported) && m.lteBandsSupported.length > 0 ? m.lteBandsSupported : ['B1', 'B8', 'B41', 'B42'];
+			var lteList = radioLive && Array.isArray(m.lteBandsSupported) ? m.lteBandsSupported : [];
 			var lteEls = lteList.map(function(b) { return pillEl(String(b), 'muted'); });
-			var rfEngineBadge = m.fullbandActive
-				? pillEl(_('FullBand 8NR+6LTE - Native CA-218 Active'), 'ok')
-				: pillEl(_('n41 Full-Band - Stable Mode'), 'blue');
+			var rfEngineBadge = radioLive && m.nrBandCapabilitiesKnown && Array.isArray(m.nrBandsSupported)
+				? pillEl(m.nrBandsSupported.length + ' NR / ' + lteList.length + ' LTE', 'blue')
+				: pillEl(_('Band capabilities unavailable'), 'muted');
 
 			var stRows = [
 				[_('Serving Cell Details'), E('div', { 'class': 'air6-kv-wrap' }, [
-					kvChip('gNB ID', m.gnbId || '--', true, 'gNB ID'),
-					kvChip('TAC', m.tacHex ? (m.tacHex + (m.tacDec ? (' (' + m.tacDec + ')') : '')) : '--', true),
-					kvChip('Cell ID', m.cellHex || '--', true, 'Cell ID'),
+					kvChip('gNB ID', radioLive && m.gnbId ? ((m.gnbIdEstimated ? '≈' : '') + m.gnbId) : '--', true),
+					kvChip('TAC', radioLive && m.tacHex ? (m.tacHex + (m.tacDec ? (' (' + m.tacDec + ')') : '')) : '--', true),
+					kvChip('Cell ID', radioLive && m.cellHex ? m.cellHex : '--', true, 'Cell ID'),
 					pillEl(trDyn(pccMimo), 'blue')
 				])],
 				[_('Active 5G NR Band Mask'), E('div', { 'class': 'air6-kv-wrap' }, bandEls)],
 				[_('4G LTE Anchors & RF Engine'), E('div', { 'class': 'air6-kv-wrap' }, lteEls.concat([ rfEngineBadge ]))],
 				[_('SIM Card Identity'), E('div', { 'class': 'air6-kv-wrap' }, [
-					pillEl(m.simReady ? _('SIM Ready') : (trDyn(m.simStatus) || _('Not Detected')), m.simReady ? 'ok' : 'warn'),
+						pillEl(radioLive ? (m.simReady ? _('SIM Ready') : (trDyn(m.simStatus) || _('SIM status unavailable'))) : _('SIM status unavailable'), radioLive && m.simReady ? 'ok' : 'muted'),
 					kvChip('IMSI', imsiDisp, true),
 					m.imsi ? E('button', { 'class': 'air6-mini-btn', 'click': function() { copyText(m.imsi, 'IMSI'); } }, _('Copy IMSI')) : '',
 					kvChip('ICCID', iccidDisp, true),
@@ -440,8 +478,8 @@ return view.extend({
 				[_('Device IMEI & Active Slot'), E('div', { 'class': 'air6-kv-wrap' }, [
 					kvChip('IMEI', imeiDisp, true),
 					m.imei ? E('button', { 'class': 'air6-mini-btn', 'click': function() { copyText(m.imei, 'IMEI'); } }, _('Copy IMEI')) : '',
-					pillEl((sys.activeSlot || 'Slot B') + (sys.kernel ? (' · ' + sys.kernel) : ''), 'blue'),
-					pillEl('DRDI Set ' + (m.drdiSet || 8) + ' · SKY58281', 'muted')
+						pillEl((sys.activeSlot || _('Active slot unavailable')) + (sys.kernel ? (' · ' + sys.kernel) : ''), 'blue'),
+						pillEl('DRDI Set ' + (radioLive && m.drdiSet != null ? m.drdiSet : '--'), 'muted')
 				])]
 			];
 
@@ -468,37 +506,47 @@ return view.extend({
 
 			if (carriers.length === 0) {
 				caTable.appendChild(E('tr', { 'class': 'tr placeholder' }, [
-					E('td', { 'class': 'td', 'colspan': '7' }, _('No active carriers or modem is in idle standby'))
+					E('td', { 'class': 'td', 'colspan': '7' }, _('Current carrier unavailable'))
 				]));
 			} else {
-				carriers.forEach(function(c, idx) {
-					var isPcc = (idx === 0 || c.role === 'PCC');
+				carriers.forEach(function(c) {
+					var isPcc = c.role === 'PCC';
 					var crm = rsrpMeta(c.rsrp);
 					var csm = sinrMeta(c.sinr);
 					caTable.appendChild(E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td' }, pillEl(isPcc ? _('PCC Primary') : (c.role || _('SCC Secondary')), isPcc ? 'blue' : 'ok')),
 						E('td', { 'class': 'td' }, pillEl(c.band || '--', 'ok')),
 						E('td', { 'class': 'td' }, E('div', { 'class': 'air6-kv-wrap' }, [
-							kvChip(_('BW'), (c.bwMhz || 0) + ' MHz', true),
-							kvChip('ARFCN', c.arfcn || '--', true)
+							kvChip(_('BW'), c.bwMhz > 0 ? ((c.bwEstimated ? '≈' : '') + c.bwMhz + ' MHz') : '--', true),
+							kvChip('ARFCN', c.arfcn, true)
 						])),
 						E('td', { 'class': 'td' }, kvChip('PCI', c.pci != null ? c.pci : '--', true)),
-						E('td', { 'class': 'td' }, pillEl(trDyn(c.mimo) || '4x4 MIMO', 'muted')),
+						E('td', { 'class': 'td' }, pillEl(trDyn(c.mimo) || '--', 'muted')),
 						E('td', { 'class': 'td' }, E('div', { 'class': 'air6-kv-wrap' }, [
 							pillEl(c.rsrp < 0 ? (c.rsrp + ' dBm') : '--', crm.tone),
 							pillEl(c.sinr != null ? ('SINR ' + c.sinr + ' dB') : '--', csm.tone)
 						])),
-						E('td', { 'class': 'td' }, pillEl(trDyn(c.status) || _('Active'), c.active !== false ? 'ok' : 'warn'))
+						E('td', { 'class': 'td' }, pillEl(trDyn(c.status) || _('Unknown'), c.active === true ? 'ok' : 'warn'))
 					]));
 				});
+			}
+			if (radioLive && m.radioTech === 7) {
+				caTable.appendChild(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': '7' }, _('LTE secondary carrier status unavailable'))
+				]));
 			}
 			dom.content(caBox, caTable);
 		}
 
 		function refreshNow(force) {
 			return getApi('/cgi-bin/air6-modem-api?action=telemetry' + (force ? '&force=1' : ''), 10000)
-				.then(function(r) { return r.json(); })
-				.then(function(d) { renderLive(d); });
+				.then(readTelemetry)
+				.then(function(d) {
+					var previous = lastData.modem && lastData.modem.sampledAt;
+					if (d.modem.sampledAt && previous && d.modem.sampledAt < previous) return;
+					renderLive(d);
+				})
+				.catch(function(e) { renderLive(Object.assign({}, lastData, { telemetryError: e.message })); });
 		}
 
 		renderLive(initial || {});
@@ -568,18 +616,24 @@ return view.extend({
 						'class': 'btn cbi-button cbi-button-save',
 						'style': 'margin-left:8px;',
 						'click': ui.createHandlerFn(this, function() {
-							var payload = {
-								action: 'set_mobile',
-								subAction: 'apn',
+								var apn = {
 								apn: apnInput.value.trim(),
 								pdpType: pdpSelect.value,
 								username: apnUserInput.value.trim(),
-								authType: apnAuthSelect.value,
-								dataRoaming: roamChk.checked
+									authType: apnAuthSelect.value
 							};
-							if (apnPassInput.value !== '')
+								var apnChanged = apn.apn !== savedApn.apn || (apn.apn !== '' &&
+									(Object.keys(apn).some(function(k) { return apn[k] !== savedApn[k]; }) || apnPassInput.value !== ''));
+								var roamingChanged = roamChk.checked !== savedRoaming;
+								if (!apnChanged && !roamingChanged) return;
+								var payload = { action: 'set_mobile', subAction: apnChanged ? 'apn' : 'roaming' };
+								if (apnChanged) Object.assign(payload, apn);
+								if (roamingChanged) payload.dataRoaming = roamChk.checked;
+								if (apnChanged && apnPassInput.value !== '')
 								payload.password = apnPassInput.value;
 							return postApi(payload).then(function(r) {
+									if (apnChanged) savedApn = apn;
+									if (roamingChanged) savedRoaming = payload.dataRoaming;
 								apnPassInput.value = '';
 								apnPassInput.placeholder = _('Blank = keep current');
 								ui.addNotification(null, E('p', r.message || _('APN configuration saved')), 'info');
@@ -599,14 +653,12 @@ return view.extend({
 					pinInput,
 					E('button', {
 						'class': 'btn cbi-button',
-						'click': ui.createHandlerFn(this, function() {
-							return postApi({ action: 'set_mobile', subAction: 'pin', pin: pinInput.value.trim(), disablePinLock: true }).then(function(r) {
-								pinInput.value = '';
-								ui.addNotification(null, E('p', r.message || _('SIM PIN unlocked')), 'info');
-								return refreshNow(true);
-							}).catch(function(e) { ui.addNotification(null, E('p', e.message), 'danger'); });
-						})
-					}, _('Unlock SIM PIN'))
+						'click': ui.createHandlerFn(this, function() { return submitPin(false); })
+					}, _('Unlock for This Session')),
+					E('button', {
+						'class': 'btn cbi-button',
+						'click': ui.createHandlerFn(this, function() { return submitPin(true); })
+					}, _('Disable SIM PIN Lock'))
 				])
 			])
 		]));

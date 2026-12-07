@@ -1,7 +1,7 @@
  'use strict';
 'require view'; 'require rpc'; 'require ui'; 'require poll';
 var callStatus=rpc.declare({object:'luci.usbmode',method:'status'});
-var callApply=rpc.declare({object:'luci.usbmode',method:'set_mode',params:['mode','network']});
+var callApply=rpc.declare({object:'luci.usbmode',method:'set_mode',params:['mode','network','ocp_autorecover']});
 var callOcp=rpc.declare({object:'luci.usbmode',method:'set_ocp',params:['enabled']});
 return view.extend({
  load:function(){return callStatus();},
@@ -21,13 +21,40 @@ return view.extend({
    E('div',{class:'cbi-section'},[E('h3',{},_('Runtime Status')),this.statusBox]),E('div',{class:'cbi-section'},[E('h3',{},_('Connected USB Devices')),this.devicesBox]),
    E('div',{class:'cbi-section'},[E('h3',{},_('Storage & NIC Drivers')),this.driverBox]),E('p',{},[E('a',{href:L.url('admin/system/mounts')},_('Manage Mount Points')), ' · ',E('a',{href:L.url('admin/network/network')},_('Configure USB NIC Interfaces')), ' · ',E('a',{href:L.url('admin/status/logs/syslog')},_('View System Log'))])]);
  },
- update:function(s){this.current=s;var op=s.operation||{};this.btn.disabled=!s.supported||op.state==='running';
+ update:function(s){this.current=s;var op=s.operation||{};this.btn.disabled=!s.supported||op.state==='running'||this.saving;
+  if(this.ocp.disabled&&s.ocp_present)this.ocp.checked=s.autorecover==='1';
+  this.ocp.disabled=!s.ocp_present;
   this.statusBox.replaceChildren(E('p',{},_('Saved: ')+s.mode+' / '+s.network+_('; Active role: ')+s.role+_('; Service: ')+(s.ready?_('Ready'):_('Not Ready'))),E('p',{},_('USB Link: ')+(s.udc_state||'—')+_('; Function: ')+(s.gadget||'—')+_('; USB Network: ')+(s.usb_network||'—')),
-   E('p',{class:op.state==='failed'?'alert-message error':''},op.state==='running'?_('Switching, please wait...'):op.state==='success'?_('Last switch succeeded'):op.error||s.error||''));
+   E('p',{class:op.state==='failed'?'alert-message error':''},op.state==='running'?_('Applying USB settings...'):op.state==='success'?_('Last USB update succeeded'):op.error||s.error||''));
   this.devicesBox.replaceChildren(...(s.devices||[]).map(function(d){return E('p',{},d.port+' · '+d.product+' · '+d.vendor+':'+d.product_id+' · '+d.speed+' Mbps');}));
   if(!(s.devices||[]).length)this.devicesBox.appendChild(E('p',{},s.role==='host'?_('No external USB devices detected'):_('A PC connected in Device mode is not listed as an external USB device.')));
   this.driverBox.replaceChildren(...Object.keys(s.drivers||{}).map(function(k){return E('span',{style:'display:inline-block;margin:0 1.2em .5em 0'},k+'：'+(s.drivers[k]?_('Loaded'):_('Not Loaded')));}));
  },
- apply:function(){var self=this;this.btn.disabled=true;return callApply(this.mode.value,this.net.value).then(function(r){if(!r.result)throw Error(r.error||_('Switch failed'));if(self.current.ocp_present)return callOcp(self.ocp.checked?'1':'0').then(function(x){if(!x.result)throw Error(x.error);});}).then(function(){return callStatus().then(function(s){self.update(s);});}).catch(function(e){self.btn.disabled=false;ui.addNotification(null,E('p',{},e.message),'error');});},
+ apply:function(){
+  var self=this,mode=this.mode.value,network=this.net.value,previous=this.current;
+  var enabled=this.ocp.checked?'1':'0',ocp=previous.ocp_present&&enabled!==previous.autorecover?enabled:'';
+  function accepted(r){if(!r.result)throw Error(r.error||_('USB update failed'));return r;}
+  this.saving=true;
+  this.btn.disabled=true;
+  var save;
+  if(previous.combined_apply){
+   save=callApply(mode,network,ocp).then(accepted);
+  }else if(mode==='host'&&previous.role==='device'&&previous.udc_state==='configured'){
+   save=Promise.reject(Error(_('Unplug the USB cable from the computer before switching to Host mode.')));
+  }else{
+   // Compatibility with the prior RPC. Apply OCP while the USB LAN is still connected.
+   save=(ocp?callOcp(ocp).then(accepted):Promise.resolve()).then(function(){return callApply(mode,network).then(accepted);});
+  }
+  return save.then(function(r){
+   if(r.pending){
+    self.update(Object.assign({},self.current,{operation:{state:'running'}}));
+    return;
+   }
+   return callStatus().then(function(s){self.update(s);});
+  }).catch(function(e){ui.addNotification(null,E('p',{},e.message),'error');}).finally(function(){
+   self.saving=false;
+   self.btn.disabled=!self.current.supported||((self.current.operation||{}).state==='running');
+  });
+ },
  handleSave:null,handleSaveApply:null,handleReset:null
 });

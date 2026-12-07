@@ -1,0 +1,124 @@
+#!/bin/sh
+set -u
+
+JOB=/var/run/air6-usb-apply.json
+LOCK=/var/run/air6-usb-apply.lock
+ROLE=/sys/class/usb_role/11201000.usb-role-switch/role
+UDC=/sys/class/udc/11201000.usb/state
+OCP=/sys/devices/platform/usb_ocp/auto_recover
+READY=/var/run/air6-usb.ready
+[ "${1:-}" = --ocp-only ] || trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+
+read_value() { cat "$1" 2>/dev/null || true; }
+option() { uci -q get "usb_mode.config.$1" 2>/dev/null || true; }
+
+fail() {
+	if [ "${ocp_only:-0}" -eq 0 ]; then
+		printf '{"state":"failed","error":"%s"}\n' "$1" > "$JOB.new" && mv -f "$JOB.new" "$JOB"
+	fi
+	exit 1
+}
+
+set_ocp() {
+	printf '%s\n' "$1" > "$OCP" && [ "$(read_value "$OCP")" = "$1" ]
+}
+
+restore_option() {
+	if [ -n "$2" ]; then
+		uci -q set "usb_mode.config.$1=$2"
+	elif uci -q get "usb_mode.config.$1" >/dev/null 2>&1; then
+		uci -q delete "usb_mode.config.$1"
+	fi
+}
+
+save_settings() {
+	uci -q set usb_mode.config=config || return 1
+	if [ "$switch_role" -eq 1 ]; then
+		uci -q set "usb_mode.config.mode=$mode" && uci -q set "usb_mode.config.network=$network" || return 1
+	fi
+	[ -z "$ocp" ] || uci -q set "usb_mode.config.ocp_autorecover=$ocp" || return 1
+	uci -q commit usb_mode
+}
+
+restore() {
+	local failed=0
+	if [ "$switch_role" -eq 1 ]; then
+		restore_option mode "$old_mode" || failed=1
+		restore_option network "$old_network" || failed=1
+	fi
+	if [ -n "$ocp" ]; then
+		restore_option ocp_autorecover "$old_saved_ocp" || failed=1
+	fi
+	uci -q commit usb_mode || failed=1
+	if [ "$1" = switched ] && ! /usr/sbin/usb-mode "${old_mode:-device}"; then
+		failed=1
+	fi
+	if [ -n "$ocp" ] && [ "$(read_value "$OCP")" != "$old_live_ocp" ]; then
+		set_ocp "$old_live_ocp" || failed=1
+	fi
+	[ "$failed" -eq 0 ]
+}
+
+mode="${1:-}"
+network="${2:-}"
+ocp="${3:-}"
+ocp_only=0
+if [ "$mode" = --ocp-only ]; then
+	ocp="$network"
+	network=''
+	ocp_only=1
+else
+	case "$mode:$network" in device:ecm|device:rndis|host:ecm|host:rndis) ;; *) fail 'USB mode or protocol is invalid' ;; esac
+fi
+case "$ocp" in ''|0|1) ;; *) fail 'USB over-current setting is invalid' ;; esac
+
+# Let the RPC report acceptance before disturbing the USB connection.
+[ "$ocp_only" -eq 1 ] || sleep 1
+old_mode="$(option mode)"
+old_network="$(option network)"
+old_saved_ocp="$(option ocp_autorecover)"
+old_live_ocp="$(read_value "$OCP")"
+switch_role=0
+if [ "$ocp_only" -eq 0 ]; then
+	role="$(read_value "$ROLE")"
+	[ -n "$role" ] || fail 'USB role driver is unavailable'
+	if [ "$mode" = host ] && [ "$role" = device ] && [ "$(read_value "$UDC")" = configured ]; then
+		fail 'Disconnect the computer from USB before switching to host mode'
+	fi
+	if [ "${old_mode:-device}" != "$mode" ] || [ "${old_network:-ecm}" != "$network" ] ||
+	   [ "$role" != "$mode" ] || [ "$(read_value "$READY")" != "$mode" ]; then
+		switch_role=1
+	fi
+fi
+
+if [ -n "$ocp" ]; then
+	case "$old_live_ocp" in 0|1) ;; *) fail 'USB over-current auto-recovery is unavailable' ;; esac
+	if [ "$old_live_ocp" != "$ocp" ] && ! set_ocp "$ocp"; then
+		if [ "$(read_value "$OCP")" = "$old_live_ocp" ] || set_ocp "$old_live_ocp"; then
+			fail 'USB over-current setting was rejected'
+		fi
+		fail 'USB over-current setting and restoration failed'
+	fi
+fi
+
+if [ "$switch_role" -eq 1 ] || [ -n "$ocp" ]; then
+	if ! save_settings; then
+		if restore pending; then fail 'Could not save USB settings; prior settings restored'; fi
+		fail 'Could not save or restore USB settings'
+	fi
+fi
+
+if [ "$switch_role" -eq 1 ]; then
+	if [ "$mode" = host ] && [ "$(read_value "$ROLE")" = device ] && [ "$(read_value "$UDC")" = configured ]; then
+		if restore pending; then fail 'Disconnect the computer from USB before switching to host mode'; fi
+		fail 'Host mode was blocked and USB settings could not be restored'
+	fi
+	if ! /usr/sbin/usb-mode "$mode" || { [ -n "$ocp" ] && [ "$(read_value "$OCP")" != "$ocp" ] && ! set_ocp "$ocp"; }; then
+		if restore switched; then fail 'USB switch failed; prior settings restored'; fi
+		fail 'USB switch and restoration failed; check the system log'
+	fi
+fi
+
+[ "$ocp_only" -eq 0 ] || exit 0
+printf '{"state":"success","mode":"%s","network":"%s","finished":%s}\n' \
+	"$mode" "$network" "$(date +%s)" > "$JOB.new" && mv -f "$JOB.new" "$JOB"

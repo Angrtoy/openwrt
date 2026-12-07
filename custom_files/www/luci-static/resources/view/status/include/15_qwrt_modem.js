@@ -75,7 +75,7 @@ function chip(label, val, dark) {
 }
 
 function sigBars(bars, registered, dark) {
-	var n = registered ? Math.max(1, Math.min(5, parseInt(bars, 10) || 4)) : 0;
+	var n = registered ? Math.max(0, Math.min(5, parseInt(bars, 10) || 0)) : 0;
 	var activeCol = n >= 4 ? '#10b981' : (n >= 2 ? '#3b82f6' : '#f59e0b');
 	var idleCol = dark ? 'rgba(255,255,255,0.14)' : 'rgba(148,163,184,0.28)';
 	return E('span', { 'style': 'display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin-right:2px;' },
@@ -86,71 +86,86 @@ function sigBars(bars, registered, dark) {
 }
 
 return baseclass.extend({
-	title: _('5G SA Cellular Network'),
+	title: _('Cellular Network'),
 
 	load: function() {
 		return request.get('/cgi-bin/air6-modem-api?action=telemetry', {
 			timeout: 4000,
 			headers: authHeaders()
 		}).then(function(res) {
-			try { return res.json(); } catch (e) { return {}; }
-		}).catch(function() { return {}; });
+			var data = res.json() || {};
+			if (!res.ok || !data.modem) throw new Error(data.error || _('Modem telemetry unavailable'));
+			return data;
+		}).catch(function(e) { return { telemetryError: e.message }; });
 	},
 
 	render: function(data) {
 		var m = (data && data.modem) ? data.modem : null;
 		if (!m) {
-			return E('div', { 'class': 'alert-message notice' }, _('Loading 5G modem telemetry...'));
+			return E('div', { 'class': 'alert-message notice' }, (data && data.telemetryError) || _('Modem telemetry unavailable'));
 		}
 
 		var dark = detectDark();
 		var wf = (data && data.wifi) ? data.wifi : {};
-		var carriers = Array.isArray(m.carriers) ? m.carriers : [];
-		var caBadge = (carriers.length >= 2)
-			? pill(carriers.length + _('CC CA') + ' · ' + (m.caTotalBwMhz || 0) + ' MHz', 'ok', dark)
-			: (m.registered ? pill(m.badge || '5G SA', 'ok', dark) : pill(trDyn(m.simStatus) || _('Standby'), 'warn', dark));
+		var radioLive = !m.modemInitializing && !m.telemetryStale;
+		var carriers = radioLive && Array.isArray(m.carriers) ? m.carriers : [];
+		var activeCarriers = m.registered
+			? carriers.filter(function(c) { return c.active === true && (c.role === 'PCC' || c.sccState === 2); }) : [];
+		var caBadge = m.modemInitializing
+			? pill(_('Modem initializing'), 'muted', dark)
+			: !radioLive ? pill(
+				m.sampleAgeSeconds == null ? _('Modem sample unavailable') : (_('Modem sample age') + ' · ' + m.sampleAgeSeconds + ' s'),
+				'muted', dark)
+			: activeCarriers.length >= 2 && activeCarriers.some(function(c) { return c.role === 'PCC'; })
+			? pill(activeCarriers.length + _('CC CA') + (m.caTotalBwMhz > 0 ? (' · ' + (m.caTotalBwEstimated ? '≈' : '') + m.caTotalBwMhz + ' MHz') : ''), 'ok', dark)
+			: (m.registered ? pill(m.badge || _('RAT unavailable'), 'ok', dark) : pill(trDyn(m.simStatus) || _('Registration unavailable'), 'warn', dark));
 
 		var ccWrap = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' });
 		if (carriers.length > 0) {
-			carriers.forEach(function(c, idx) {
-				var isPcc = (idx === 0 || c.role === 'PCC');
-				ccWrap.appendChild(pill(isPcc ? 'PCC' : (c.role || 'SCC'), isPcc ? 'blue' : 'ok', dark));
-				ccWrap.appendChild(chip(c.band || 'NR', (c.bwMhz || 0) + 'MHz · PCI ' + (c.pci != null ? c.pci : '--') + (c.arfcn ? (' · ' + c.arfcn) : ''), dark));
+			carriers.forEach(function(c) {
+				var isPcc = c.role === 'PCC';
+				var bw = c.bwMhz > 0 ? ((c.bwEstimated ? '≈' : '') + c.bwMhz + ' MHz · ') : '';
+				var active = activeCarriers.indexOf(c) >= 0;
+				ccWrap.appendChild(pill(c.role || 'SCC', isPcc ? 'blue' : (active ? 'ok' : 'muted'), dark));
+				ccWrap.appendChild(chip(c.band || 'NR', bw + 'PCI ' + (c.pci != null ? c.pci : '--') + (c.arfcn != null ? (' · ' + c.arfcn) : ''), dark));
 			});
-		} else if (m.band && m.band !== '--') {
-			ccWrap.appendChild(chip(m.band, 'ARFCN ' + (m.arfcn || '--') + ' · PCI ' + (m.pci != null ? m.pci : '--'), dark));
+		} else if (radioLive && m.carrierKnown && m.band) {
+			ccWrap.appendChild(chip(m.band, 'ARFCN ' + (m.arfcn != null ? m.arfcn : '--') + ' · PCI ' + (m.pci != null ? m.pci : '--'), dark));
 		} else {
-			ccWrap.appendChild(pill(_('Waiting for cell attach'), 'muted', dark));
+			ccWrap.appendChild(pill(_('Current carrier unavailable'), 'muted', dark));
 		}
 
-		var rsrpTone = m.rsrp >= -80 ? 'ok' : (m.rsrp >= -95 ? 'blue' : (m.rsrp < 0 ? 'warn' : 'muted'));
-		var sinrTone = m.sinr >= 20 ? 'ok' : (m.sinr >= 10 ? 'blue' : (m.sinr != null ? 'warn' : 'muted'));
-		var rsrqTone = m.rsrq >= -11 ? 'ok' : (m.rsrq >= -15 ? 'blue' : (m.rsrq != null ? 'warn' : 'muted'));
+		var rsrp = radioLive && m.rsrp < 0 ? m.rsrp : null;
+		var sinr = radioLive ? m.sinr : null;
+		var rsrq = radioLive ? m.rsrq : null;
+		var rsrpTone = rsrp == null ? 'muted' : (rsrp >= -80 ? 'ok' : (rsrp >= -95 ? 'blue' : 'warn'));
+		var sinrTone = sinr == null ? 'muted' : (sinr >= 20 ? 'ok' : (sinr >= 10 ? 'blue' : 'warn'));
+		var rsrqTone = rsrq == null ? 'muted' : (rsrq >= -11 ? 'ok' : (rsrq >= -15 ? 'blue' : 'warn'));
 
 		var wrapStyle = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;';
 		var fields = [
 			_('Carrier & Real-Time Speed'), E('div', { 'style': wrapStyle }, [
-				sigBars(m.signalBars, !!m.registered, dark),
-				E('strong', { 'style': 'margin-right:2px;' }, trDyn(m.operator) || _('No SIM')),
+				sigBars(m.signalBars, radioLive && !!m.registered, dark),
+				E('strong', { 'style': 'margin-right:2px;' }, (radioLive && trDyn(m.operator)) || _('Operator unavailable')),
 				caBadge,
-				pill(trDyn(m.regStateText || ''), 'muted', dark),
-				chip('↓', (m.dlMbps || 0) + ' Mbps', dark),
-				chip('↑', (m.ulMbps || 0) + ' Mbps', dark)
+				radioLive ? pill(trDyn(m.regStateText || ''), 'muted', dark) : '',
+				chip('↓', m.rateKnown === true && m.dlMbps != null ? m.dlMbps + ' Mbps' : '--', dark),
+				chip('↑', m.rateKnown === true && m.ulMbps != null ? m.ulMbps + ' Mbps' : '--', dark)
 			]),
 			_('Active Carrier Topology'), ccWrap,
 			_('Radio Signal Quality'), E('div', { 'style': wrapStyle }, [
-				pill('RSRP ' + (m.rsrp < 0 ? (m.rsrp + ' dBm') : '--'), rsrpTone, dark),
-				pill('SINR ' + (m.sinr != null ? (m.sinr + ' dB') : '--'), sinrTone, dark),
-				pill('RSRQ ' + (m.rsrq != null ? (m.rsrq + ' dB') : '--'), rsrqTone, dark)
+				pill('RSRP ' + (rsrp != null ? (rsrp + ' dBm') : '--'), rsrpTone, dark),
+				pill('SINR ' + (sinr != null ? (sinr + ' dB') : '--'), sinrTone, dark),
+				pill('RSRQ ' + (rsrq != null ? (rsrq + ' dB') : '--'), rsrqTone, dark)
 			]),
 			_('Cellular Data Connection'), E('div', { 'style': wrapStyle }, [
-				pill(m.wanIface || 'ccmni1', m.wanIpv4 ? 'ok' : 'muted', dark),
-				chip('APN', m.apn || 'auto', dark),
+				pill(m.wanIface || '--', (m.wanIpv4 || m.wanIpv6) ? 'ok' : 'muted', dark),
+				chip('APN', (radioLive && m.apn) || '--', dark),
 				chip('IPv4', m.wanIpv4 || '-', dark),
 				m.wanIpv6 ? chip('IPv6', m.wanIpv6, dark) : ''
 			]),
 			_('RF & Wireless Synergy'), E('div', { 'style': wrapStyle }, [
-				pill('DRDI Set ' + (m.drdiSet || 8) + ' · ' + (m.fullbandActive ? 'CA-232 (8NR+6LTE)' : 'SKY58281 PA100'), 'ok', dark),
+				pill('DRDI Set ' + (radioLive && m.drdiSet != null ? m.drdiSet : '--') + (radioLive && m.nrBandCapabilitiesKnown && Array.isArray(m.nrBandsSupported) ? ' · ' + m.nrBandsSupported.length + ' NR' : ''), 'muted', dark),
 				wf.mloEnabled ? pill('Wi-Fi 7 MLO (' + (wf.mloSsid || 'QWRT_MLO') + ')', 'blue', dark) : '',
 				E('a', { 'href': L.url('admin/modem/overview'), 'style': 'font-weight:700;margin-left:4px;text-decoration:none;' }, _('5G Cellular & Cell Lock Center ->'))
 			])
