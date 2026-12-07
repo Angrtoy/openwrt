@@ -61,7 +61,7 @@
 
 ### 初回書き込み：SP Flash Tool V6.2124 一括書き込み（唯一の推奨手順）
 
-1. [**GitHub Releases 最新版**](https://github.com/Angrtoy/openwrt/releases/latest) からオールインワンパッケージをダウンロードします：
+1. [**GitHub v26.12.06 フラッシュ版**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.06) からオールインワンパッケージをダウンロードします：
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.06.zip`
    - *または本リポジトリをクローンし、`python3 unpack_sp_flash.py`（Windows では `一键生成SP线刷包_Windows双击运行.bat`）を実行してローカルで生成することも可能です。*
 2. **日本語や空白を含まない半角英数パス**（例：`C:\Air6_OpenWrt_SP_Flash`）へ展開します。
@@ -118,7 +118,7 @@ openwrt/
 ## オープンソース署名ツール・テスト鍵・5G ベースバンドビルダー
 
 - **署名ツール＆テスト鍵**（[`tools/signing/`](tools/signing/README.md)）：プロプライエタリ SDK 不要の **純 Python 3 + OpenSSL** オフライン署名・検証ツール（`sign_boot.py`・`verify_boot.py`・`sign_modem.py`・`verify_modem.py`）および MediaTek MT2737/MT6990 OpenSDK デフォルト RSA-2048 テスト鍵一式（`keys/RSA2048/`）。
-- **5G ベースバンドビルドソース**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：Iteration 9 ネイティブ署名 `V86.P56` フルバンド＋CA-218 モデムを静的生成する `build_v86_native_modem.py`・RF/TPC/CA テーブル（`tables/`）・単独導入用アンロックスクリプト（`unlock_air6_nvram.sh`）を完全公開しています。オフライン完結版ツールキット（`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`）は [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest) から一括ダウンロード可能です。
+- **5G ベースバンドビルドソース**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：Iteration 9 ネイティブ署名 `V86.P56` フルバンド＋CA-218 モデムを静的生成する `build_v86_native_modem.py`・RF/TPC/CA テーブル（`tables/`）・単独導入用アンロックスクリプト（`unlock_air6_nvram.sh`）を完全公開しています。オフライン完結版ツールキット（`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`）は [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.01) から一括ダウンロード可能です。
 
 ---
 

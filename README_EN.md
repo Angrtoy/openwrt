@@ -61,7 +61,7 @@ This repository provides a turnkey **OpenWrt (Linux 6.18.65)** firmware distribu
 
 ### Initial Installation: SP Flash Tool V6.2124 (Only Recommended Method)
 
-1. Download the all-in-one SP Flash bundle from [**GitHub Releases (Latest)**](https://github.com/Angrtoy/openwrt/releases/latest):
+1. Download the all-in-one SP Flash bundle from [**GitHub v26.12.06 flash release**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.06):
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.06.zip`
    - *Or clone this repository and run `python3 unpack_sp_flash.py` (or double-click `一键生成SP线刷包_Windows双击运行.bat` on Windows) to verify and assemble the SP Flash folder locally.*
 2. Extract to a **pure ASCII path without spaces** (e.g., `C:\Air6_OpenWrt_SP_Flash`).
@@ -118,7 +118,7 @@ openwrt/
 ## Open-Source Signing Toolkit, Keys & 5G Baseband Builder
 
 - **Signing Toolkit & Keys** ([`tools/signing/`](tools/signing/README.md)): Standalone **pure Python 3 + OpenSSL** offline sign/verify tools (`sign_boot.py`, `verify_boot.py`, `sign_modem.py`, `verify_modem.py`) plus MediaTek MT2737/MT6990 OpenSDK default RSA-2048 test keys (`keys/RSA2048/`) with zero proprietary SDK binaries.
-- **Native 5G Baseband Builder** ([`tools/modem_builder/`](tools/modem_builder/README.md)): Full open-source `V86.P56` static DRDI Set 8 full-band + CA-218 baseband builder (`build_v86_native_modem.py`), RF/TPC/CA tables (`tables/`), and standalone NVRAM/SIMLock unlock script (`unlock_air6_nvram.sh`). An all-in-one offline bundle (`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`) is also published on [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest).
+- **Native 5G Baseband Builder** ([`tools/modem_builder/`](tools/modem_builder/README.md)): Full open-source `V86.P56` static DRDI Set 8 full-band + CA-218 baseband builder (`build_v86_native_modem.py`), RF/TPC/CA tables (`tables/`), and standalone NVRAM/SIMLock unlock script (`unlock_air6_nvram.sh`). An all-in-one offline bundle (`Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`) is also published on [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.01).
 
 ---
 

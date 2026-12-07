@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "Angrtoy/openwrt",
-  "releaseTag": "v26.12.06",
-  "version": "26.12.06",
-  "buildCode": 2026120203,
-  "releasedAt": "2026-12-02 23:27",
+  "releaseTag": "v26.12.07",
+  "version": "26.12.07",
+  "buildCode": 2026120701,
+  "releasedAt": "2026-12-07 18:40",
   "kernel": "6.18.65",
   "theme": "aurora",
   "languages": [
@@ -19,49 +19,49 @@
     "https://gh-proxy.com/"
   ],
   "title": {
-    "zh": "SoftBank Air6 OpenWrt v26.12.06（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
-    "en": "SoftBank Air6 OpenWrt v26.12.06 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
-    "ja": "SoftBank Air6 OpenWrt v26.12.06（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
+    "zh": "SoftBank Air6 OpenWrt v26.12.07（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
+    "en": "SoftBank Air6 OpenWrt v26.12.07 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
+    "ja": "SoftBank Air6 OpenWrt v26.12.07（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
   },
   "changelog": {
     "zh": [
-      "【核心修复：OpenWrt 5G 短信中心收不到短信 / 短信丢失】移除 OpenWrt 固件内不存在的 sqlite3 依赖，重构为零依赖纯 Lua 原子存储（/etc/wind/sms_store.json，0600 权限，单条与多段中文长短信 PDU 完整解码重组），并新增落盘校验护栏——仅在确认写入磁盘成功后才清理基带 MT 槽位；同时修复 start.sh 开机短信同步路径指向 air6-modem-api",
-      "【新增：页面自定义 APN 认证（用户名/密码/PAP·CHAP/PDP 类型）+ 内置日本 UQ mobile（PLMN 44051）参数】5G 蜂窝概览页支持直接配置 APN 用户名、密码（留空保留原密码不回传明文）、PAP/CHAP 认证方式与 IPv4/IPv6 类型，按 IMSI 绑定且换卡自动恢复智能匹配；内置 UQ mobile（44051）正式参数并设置 auto_conf=0 避免被默认数据库覆盖",
-      "【完整继承 v26.12.05 / v26.12.04 全部修复】包含修改 OpenWrt 密码后 5G 基带鉴权修复（LuCI ubus Bearer）、AT 终端指令兼容、n41 全频段 TX（2496–2690 MHz）+ n78 3×49 PA 校准自愈、QUIC MTU 1420 防黑洞、VPN 友好型向下 MSS 1360、dnsmasq min_cache_ttl=0 与原生签名 V86.P56 基带"
+      "修复蜂窝掩码校验、无效信号显示、SIM 换卡与 WAN 恢复流程。",
+      "改进 2.4 GHz、5 GHz 和 MLO 的设置、状态显示及 Wi-Fi 卡顿诊断。",
+      "加强 OTA 目标槽识别、保留配置、启动确认与回退。旧版更新器不会迁移原槽中的本地短信。"
     ],
     "en": [
-      "Fix 5G SMS Inbox Not Receiving / Dropping Messages on OpenWrt: replaced missing sqlite3 CLI calls with a zero-dependency atomic pure-Lua JSON store (/etc/wind/sms_store.json, mode 0600) supporting single & multi-part UCS-2/GSM-7 PDU reassembly, guarding AT+CMGD deletion until verified disk persistence, and fixed start.sh boot SMS sync path to air6-modem-api",
-      "Add WebUI Custom APN Authentication (Username / Password / PAP / CHAP / PDP Type) & Built-In Japan UQ mobile (PLMN 44051): save custom APN credentials bound per-IMSI (blank password preserves existing secret, auto-resets on SIM swap) with auto_conf=0 protection against default_apn.json overrides",
-      "Includes all v26.12.05 & v26.12.04 fixes: LuCI ubus Bearer auth after root password change, AT console at_cmd alias, full-band n41 TX (2496-2690 MHz) & n78 3x49 PA self-healing calibration, QUIC MTU 1420 guard, VPN-safe MSS 1360 clamp, dnsmasq min_cache_ttl=0, and native signed V86.P56 modem"
+      "Fix cellular band-mask validation, invalid signal display, SIM changes, and WAN recovery.",
+      "Improve 2.4 GHz, 5 GHz, and MLO configuration, status, and Wi-Fi diagnostics.",
+      "Strengthen OTA slot detection, configuration preservation, boot confirmation, and rollback. Older updaters leave local SMS in the previous slot."
     ],
     "ja": [
-      "OpenWrt で 5G SMS が受信・表示されない不具合を修正：未搭載の sqlite3 依存を撤廃しゼロ依存の原子的 Lua JSON ストア（/etc/wind/sms_store.json）へ刷新、単発・連結長文 PDU のデコードと永続化確認後のみ AT+CMGD 削除する保護機構を追加、start.sh の起動時同期パスも air6-modem-api へ修正",
-      "WebUI カスタム APN 認証（ユーザー名／パスワード／PAP・CHAP／PDP タイプ）＆日本 UQ mobile（PLMN 44051）標準対応を追加：IMSI 紐付けで SIM 交換時は自動復旧、パスワード空欄時は既存シークレットを保持し auto_conf=0 で誤上書きを防止",
-      "v26.12.05 / v26.12.04 の全修正（パスワード設定後のモデム状態取得修正、n41 全帯域 TX 2496–2690 MHz ＆ n78 3×49 PA 自動校正、QUIC MTU 1420、VPN 対応 MSS 1360、ネイティブ署名 V86.P56 モデム）を継承"
+      "周波数帯マスクの検証、無効な電波表示、SIM 交換時と WAN 復旧時の処理を修正。",
+      "2.4 GHz、5 GHz、MLO の設定、状態表示、Wi-Fi 診断を改善。",
+      "OTA のスロット識別、設定の引き継ぎ、起動確認とロールバックを改善。旧更新ツールで更新した場合、端末内の SMS は元のスロットに残ります。"
     ]
   },
   "assets": {
     "slot_a": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.06-slot-a-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.06/openwrt-air6-k6.18.65-v26.12.06-slot-a-sysupgrade.tar.gz",
-      "size": 95029731,
-      "sha256": "b7d8a8239a530565c667295a0add7e9172c3b56c9fbf349b1056ca36e7678952",
+      "filename": "openwrt-air6-k6.18.65-v26.12.07-slot-a-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/openwrt-air6-k6.18.65-v26.12.07-slot-a-sysupgrade.tar.gz",
+      "size": 95054776,
+      "sha256": "227f04e09b998d2e5169deeea709f654e2373db611b0a34a8797c2ecf7a89d6a",
       "boot_sha256": "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0",
-      "rootfs_sha256": "6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6",
-      "rootfs_size": 88080384
+      "rootfs_sha256": "6447c43a3aabb7be33f04e7998002cfd9f04efc193e429082fa7e685b528eb52",
+      "rootfs_size": 88145920
     },
     "slot_b": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.06-slot-b-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.06/openwrt-air6-k6.18.65-v26.12.06-slot-b-sysupgrade.tar.gz",
-      "size": 95029730,
-      "sha256": "2f67c80aadcd0243dd5275fbb65689235a39d8b03e47171a131265eafdbaf019",
+      "filename": "openwrt-air6-k6.18.65-v26.12.07-slot-b-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/openwrt-air6-k6.18.65-v26.12.07-slot-b-sysupgrade.tar.gz",
+      "size": 95054771,
+      "sha256": "1c1591cd839443c625fb1f89b057885bfed273fc8993dee6e9f062e4dae600f2",
       "boot_sha256": "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf",
-      "rootfs_sha256": "6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6",
-      "rootfs_size": 88080384
+      "rootfs_sha256": "6447c43a3aabb7be33f04e7998002cfd9f04efc193e429082fa7e685b528eb52",
+      "rootfs_size": 88145920
     },
     "modem_b": {
       "filename": "md1img_b-v86p56-native-iter9.img.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.06/md1img_b-v86p56-native-iter9.img.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/md1img_b-v86p56-native-iter9.img.gz",
       "size": 24036444,
       "sha256": "0e7253a6326bb64774701ea330baa57a8a76ecca224551ea5ce73d8540746784",
       "raw_size": 83886080,

@@ -61,7 +61,7 @@
 
 ### 第一步：SP Flash Tool V6.2124 一键线刷（首次刷机唯一推荐）
 
-1. 前往 [**GitHub Releases 最新版本**](https://github.com/Angrtoy/openwrt/releases/latest) 下载一体化线刷压缩包：
+1. 前往 [**GitHub v26.12.06 线刷发布**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.06) 下载一体化线刷压缩包：
    - `Air6_OpenWrt_Kernel6.18.65_SP_Flash_v26.12.06.zip`（含全部双槽镜像 + `SPFlashToolV6.exe` + MTK USB 驱动）
    - *也可克隆本仓库后在 Windows 下双击 `一键生成SP线刷包_Windows双击运行.bat`（或运行 `python3 unpack_sp_flash.py`）自动解包生成纯英文路径的线刷目录。*
 2. 将压缩包解压到**纯英文、无空格路径**（例如 `C:\Air6_OpenWrt_SP_Flash`）。
@@ -118,7 +118,7 @@ openwrt/
 ## 开源签名工具链、密钥与 5G 基带构建源码
 
 - **签名工具与测试密钥**（[`tools/signing/`](tools/signing/README.md)）：完整开源 SoftBank Air 6（MT6990 / T830）**纯 Python 3 + OpenSSL** 离线签名与校验工具（`sign_boot.py`、`verify_boot.py`、`sign_modem.py`、`verify_modem.py`）以及 MTK 参考 SDK 默认 RSA-2048 测试密钥组（`keys/RSA2048/`），无需任何联发科闭源 SDK 字节码即可独立签名 `boot_a/b.img`、`md1img` 与 `md1dsp`。
-- **原生全频段 5G 基带开源构建器**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：完整开源迭代 9 `V86.P56` 基带构建源码（`build_v86_native_modem.py`）、CA-218/TPC 射频表（`tables/`）及独立 NVRAM/网锁解锁脚本（`unlock_air6_nvram.sh`）；一键离线工具包（含原版参考底包与预编译成品）可直接从 [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/latest) 下载 `Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`。
+- **原生全频段 5G 基带开源构建器**（[`tools/modem_builder/`](tools/modem_builder/README.md)）：完整开源迭代 9 `V86.P56` 基带构建源码（`build_v86_native_modem.py`）、CA-218/TPC 射频表（`tables/`）及独立 NVRAM/网锁解锁脚本（`unlock_air6_nvram.sh`）；一键离线工具包（含原版参考底包与预编译成品）可直接从 [**GitHub Releases**](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.01) 下载 `Air6_V86.P56_Native_Modem_Toolkit_v26.12.01.zip`。
 
 ---
 
