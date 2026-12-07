@@ -1,7 +1,7 @@
 #!/bin/sh /etc/rc.common
 # Air6 A/B Single-Slot Safe Trial Guard:
 #   1. Immediately pre-arms original slot in misc (so any crash/power-cycle returns to original slot)
-#   2. Verifies br-lan IPv4 + uhttpd (:80) + dropbear (:22) within 90s, else auto-reboots to original slot
+#   2. Waits up to 90s for a usable LAN address and at least one management process
 #   3. Optional deadman timer (default 300s): auto-reboots to original slot unless qwrt-slot-confirm is run
 
 START=95
@@ -52,6 +52,23 @@ reboot_to_original() {
 	return "$result"
 }
 
+trial_management_ready() {
+	local lan addresses
+	lan="$(uci -q get network.lan.device 2>/dev/null)" || lan=
+	case "$lan" in
+		''|*[!a-zA-Z0-9_.:-]*) lan=br-lan ;;
+	esac
+	pgrep -x uhttpd >/dev/null 2>&1 || pgrep -x dropbear >/dev/null 2>&1 || return 1
+	addresses="$(ip -o address show dev "$lan" scope global 2>/dev/null)" || return 1
+	printf '%s\n' "$addresses" | awk '
+		!/(^|[[:space:]])scope global([[:space:]]|$)/ { next }
+		/(^|[[:space:]])(tentative|dadfailed|deprecated)([[:space:]]|$)/ { next }
+		$3 == "inet" && $4 !~ /^(0\.|127\.|169\.254\.)/ { ready = 1 }
+		$3 == "inet6" && tolower($4) !~ /^(fe[89ab][0-9a-f]:|ff|::1?\/)/ { ready = 1 }
+		END { exit !ready }
+	'
+}
+
 run_guard() {
 	air6_trial_pending || return 0
 	air6_lock_slot 5 || return 1
@@ -75,21 +92,19 @@ run_guard() {
 	logger -t air6-trial-guard "Trial Slot $trial active; fallback pre-armed to Slot $orig."
 
 	(
-		# 90-second network + LuCI + SSH health check
+		# 90-second LAN and management health check.
 		HEALTHY=0
 		for _i in $(seq 1 18); do
 			sleep 5
 			air6_trial_pending || exit 0
-			if ip -4 addr show br-lan 2>/dev/null | grep -q 'inet ' && \
-			   pgrep uhttpd >/dev/null 2>&1 && \
-			   pgrep dropbear >/dev/null 2>&1; then
+			if trial_management_ready; then
 				HEALTHY=1
 				break
 			fi
 		done
 
 		if [ "$HEALTHY" != "1" ]; then
-			reboot_to_original "$orig" "90s health check failed (br-lan/uhttpd/dropbear)"
+			reboot_to_original "$orig" "90s health check failed (LAN address or management process unavailable)"
 			exit 1
 		fi
 

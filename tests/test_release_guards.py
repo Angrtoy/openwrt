@@ -276,6 +276,50 @@ class ModemWriteTest(unittest.TestCase):
 
 
 class TrialGuardTest(unittest.TestCase):
+    def test_trial_management_accepts_one_service_and_a_usable_lan_address(self):
+        health = shell_function(TRIAL_GUARD.read_text(), "trial_management_ready")
+        fixture = r'''
+            uci() {
+                [ "$*" = "-q get network.lan.device" ] || exit 99
+                [ -n "$LAN_NAME" ] || return 1
+                printf '%s\n' "$LAN_NAME"
+            }
+            ip() {
+                [ "$*" = "-o address show dev $LAN_EXPECTED scope global" ] || exit 99
+                printf '%s\n' "$LAN_ADDR"
+            }
+            pgrep() {
+                [ "$1" = "-x" ] || exit 99
+                case " $LAN_SERVICES " in *" $2 "*) return 0 ;; esac
+                return 1
+            }
+            LAN_NAME="$1" LAN_EXPECTED="$2" LAN_SERVICES="$3" LAN_ADDR="$4"
+            trial_management_ready
+        '''
+        ipv4 = "2: br-lan inet 192.0.2.5/24 scope global br-lan"
+        ipv6 = "3: home.12 inet6 fd00:1234::1/64 scope global"
+        for name, lan, expected_lan, service, addresses, healthy in (
+            ("LuCI only", "", "br-lan", "uhttpd", ipv4, True),
+            ("SSH only", "", "br-lan", "dropbear", ipv4, True),
+            ("IPv6-only on configured VLAN", "home.12", "home.12", "dropbear", ipv6, True),
+            ("invalid configured name", "port one", "br-lan", "uhttpd", ipv4, True),
+            ("no management process", "", "br-lan", "", ipv4, False),
+            ("no address", "", "br-lan", "uhttpd dropbear", "", False),
+            ("IPv6 link-local", "", "br-lan", "dropbear", "2: br-lan inet6 fe80::1/64 scope link", False),
+            ("IPv6 link-local incorrectly marked global", "", "br-lan", "dropbear",
+             "2: br-lan inet6 febf::1/64 scope global", False),
+            ("IPv4 link-local", "", "br-lan", "dropbear", "2: br-lan inet 169.254.1.1/16 scope global", False),
+            ("IPv6 address pending DAD", "home.12", "home.12", "uhttpd", ipv6 + " tentative", False),
+            ("IPv6 failed DAD", "home.12", "home.12", "uhttpd", ipv6 + " dadfailed", False),
+            ("another usable address", "home.12", "home.12", "dropbear", ipv6 + " deprecated\n" + ipv4, True),
+        ):
+            with self.subTest(variant=name):
+                result = subprocess.run(
+                    ["sh", "-c", health + fixture, "test", lan, expected_lan, service, addresses],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0 if healthy else 1, result.stderr)
+
     def test_operator_commands_stop_on_conflict_busy_or_missing_write_readback(self):
         stubs = r"""
             . "$STATE"
