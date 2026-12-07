@@ -1,0 +1,14 @@
+#!/bin/sh
+# Preserve settings and credentials staged by the OTA worker.
+[ -f /etc/.air6-ota-preserved-config ] && exit 0
+
+uci -q batch <<'UCI'
+set dropbear.@dropbear[0].enable='1'
+set dropbear.@dropbear[0].PasswordAuth='on'
+set dropbear.@dropbear[0].RootPasswordAuth='on'
+set dropbear.@dropbear[0].Port='22'
+delete dropbear.@dropbear[0].Interface
+commit dropbear
+UCI
+[ -f /etc/dropbear/authorized_keys ] && chmod 600 /etc/dropbear/authorized_keys
+exit 0

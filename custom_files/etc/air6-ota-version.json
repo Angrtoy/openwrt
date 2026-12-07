@@ -1,8 +1,8 @@
 {
   "name": "SoftBank Air6 OpenWrt (Linux 6.18.65)",
-  "version": "26.12.06",
-  "buildCode": 2026120203,
-  "releasedAt": "2026-12-02",
+  "version": "26.12.07",
+  "buildCode": 2026120701,
+  "releasedAt": "2026-12-07",
   "kernel": "6.18.65",
   "theme": "aurora",
   "repo": "Angrtoy/openwrt",

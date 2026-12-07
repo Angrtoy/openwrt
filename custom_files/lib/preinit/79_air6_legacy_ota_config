@@ -1,0 +1,30 @@
+#!/bin/sh
+
+air6_mark_legacy_ota_config() (
+	local upper=/overlay/upper/etc current
+	[ -f /etc/.air6-ota-preserved-config ] && return 0
+	[ -f "$upper/air6-trial.conf" ] && [ ! -L "$upper/air6-trial.conf" ] || return 0
+	cmp -s "$upper/air6-trial.conf" /etc/air6-trial.conf || return 0
+
+	. /usr/lib/air6-ota-state
+	AIR6_TRIAL_CONFIG="$upper/air6-trial.conf"
+	air6_read_trial || return 0
+	current="$(detect_active_slot)" || return 0
+	[ "$current" = "$AIR6_TRIAL_SLOT" ] || return 0
+
+	# The legacy keep-config worker populated these upper files. A clean
+	# trial only seeded its descriptor and the empty upper config directory.
+	if [ ! -s "$upper/shadow" ] && [ ! -s "$upper/config/network" ] &&
+	   [ ! -s "$upper/config/wireless" ] && [ ! -s "$upper/config/dhcp" ] &&
+	   [ ! -s "$upper/config/firewall" ] && [ ! -s "$upper/config/dropbear" ]; then
+		return 0
+	fi
+
+	# Write via the merged root so OverlayFS sees the markers immediately.
+	: >/etc/.air6-ota-preserved-config || return 1
+	if [ -s "$upper/config/wireless" ]; then
+		: >/etc/.qwrt_wifi_mlo_v4 || return 1
+	fi
+)
+
+boot_hook_add preinit_mount_root air6_mark_legacy_ota_config

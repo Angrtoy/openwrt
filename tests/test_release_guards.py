@@ -13,6 +13,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[1]
 OTA = REPO / "custom_files/usr/libexec/air6-ota-update"
 OTA_STATE = REPO / "custom_files/usr/lib/air6-ota-state"
+LEGACY_OTA_CONFIG = REPO / "custom_files/lib/preinit/79_air6_legacy_ota_config"
 TRIAL_GUARD = REPO / "custom_files/etc/init.d/air6-trial-guard"
 PACKAGER = REPO / "scripts/package_qwrt_618.py"
 TRIAL_FLASH = REPO / "scripts/flash_trial_target.sh"
@@ -177,6 +178,68 @@ class OtaConfigTest(unittest.TestCase):
                             self.assertEqual((target / name).read_bytes(), (original / name).read_bytes())
                     for name in ("99-zz-air6-qwrt", "zzzz-99-air6-qwrt"):
                         self.assertEqual((target / "uci-defaults" / name).read_text(), "#!/bin/sh\nreturn 0\n")
+
+    def test_legacy_keep_config_markers_require_the_active_trials_upper_seed(self):
+        hook = (
+            LEGACY_OTA_CONFIG.read_text()
+            .replace("/overlay/upper/etc", '"$LEGACY_UPPER"')
+            .replace("/etc/", '"$LEGACY_MERGED"/')
+            .replace(". /usr/lib/air6-ota-state", '. "$LEGACY_STATE"')
+        )
+        trial = "ORIG_SLOT='a'\nTRIAL_SLOT='b'\nTRIAL_TIMEOUT_SEC='600'\n"
+        variants = (
+            ("keep", ("shadow", "config/network", "config/wireless"), trial, trial, "bootslot=b", True, True),
+            ("partial", ("shadow",), trial, trial, "bootslot=b", True, False),
+            ("clean", (), trial, trial, "bootslot=b", False, False),
+            ("no_trial", ("shadow",), None, None, "bootslot=b", False, False),
+            ("lower_only", ("shadow",), None, trial, "bootslot=b", False, False),
+            ("different_trial", ("shadow",), trial, trial + "changed\n", "bootslot=b", False, False),
+            ("wrong_slot", ("shadow",), trial, trial, "bootslot=a", False, False),
+            ("unknown_slot", ("shadow",), trial, trial, "bootslot=b root=/dev/mmcblk0p26", False, False),
+        )
+        for name, files, upper_trial, merged_trial, cmdline, preserve, wifi in variants:
+            with self.subTest(variant=name), tempfile.TemporaryDirectory() as tmp:
+                base = pathlib.Path(tmp)
+                upper, merged = base / "upper", base / "merged"
+                (upper / "config").mkdir(parents=True)
+                merged.mkdir()
+                for root, descriptor in ((upper, upper_trial), (merged, merged_trial)):
+                    if descriptor:
+                        (root / "air6-trial.conf").write_text(descriptor)
+                (merged / "shadow").write_text("fixture for a credential in ROM or overlay")
+                for path in files:
+                    (upper / path).write_text("fixture")
+                state = base / "state"
+                state.write_text(OTA_STATE.read_text().replace("</proc/cmdline", '<"$LEGACY_CMDLINE"'))
+                cmdline_file = base / "cmdline"
+                cmdline_file.write_text(cmdline)
+                script = (
+                    'LEGACY_UPPER="$1" LEGACY_MERGED="$2" LEGACY_STATE="$3" LEGACY_CMDLINE="$4"\n'
+                    'boot_hook_add() { [ "$1" = "preinit_mount_root" ] || exit 1; "$2" "$1"; }\n'
+                    + hook
+                )
+                result = subprocess.run(
+                    ["sh", "-c", script, "test", upper, merged, state, cmdline_file],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(result.stdout, "")
+                self.assertEqual((merged / ".air6-ota-preserved-config").is_file(), preserve)
+                self.assertEqual((merged / ".qwrt_wifi_mlo_v4").is_file(), wifi)
+                self.assertEqual((merged / "shadow").read_text(), "fixture for a credential in ROM or overlay")
+
+    def test_ota_marker_short_circuits_management_and_theme_defaults(self):
+        defaults = REPO / "custom_files/etc/uci-defaults"
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / ".air6-ota-preserved-config"
+            marker.touch()
+            for name in ("30_luci-theme-air6-aurora", "30_luci-theme-argon", "50-dropbear",
+                         "50-root-passwd", "90-air6-management", "99-zz-air6-qwrt"):
+                with self.subTest(default=name):
+                    source = (defaults / name).read_text().replace("/etc/.air6-ota-preserved-config", '"$1"')
+                    guard, _, remaining = source.partition('&& exit 0\n')
+                    self.assertTrue(remaining)
+                    script = guard + "&& exit 0\nexit 99\n"
+                    subprocess.run(["sh", "-c", script, "test", marker], check=True)
 
 
 class ModemWriteTest(unittest.TestCase):

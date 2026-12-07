@@ -1,0 +1,8 @@
+#!/bin/sh
+# Preserve settings and credentials staged by the OTA worker.
+[ -f /etc/.air6-ota-preserved-config ] && exit 0
+
+uci -q set luci.themes.Aurora='/luci-static/aurora'
+uci -q set luci.main.mediaurlbase='/luci-static/aurora'
+uci -q commit luci
+exit 0

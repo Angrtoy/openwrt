@@ -1,0 +1,15 @@
+#!/bin/sh
+# Preserve settings and credentials staged by the OTA worker.
+[ -f /etc/.air6-ota-preserved-config ] && exit 0
+
+
+if [ "$PKG_UPGRADE" != 1 ]; then
+	uci get luci.themes.Argon >/dev/null 2>&1 || \
+	uci batch <<-EOF
+		set luci.themes.Argon=/luci-static/argon
+		set luci.main.mediaurlbase=/luci-static/argon
+		commit luci
+	EOF
+fi
+
+exit 0
