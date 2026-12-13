@@ -15,14 +15,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tests
-      - name: Download and pin the RC1 release asset
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          gh api -H 'Accept: application/octet-stream' repos/Angrtoy/openwrt/releases/assets/874256809 > rc1.zip
-          echo 'e349f5e2f98062eaa4bc3f4d92c5b69f0220a9060cd905733db0f74d61bc216e  rc1.zip' | sha256sum -c -
+            scripts
+            tools/spft
+            tools/air6-spft
+            images
+      - name: Rebuild ZIP and check each file against the RC1 manifest
+        run: python scripts/build_air6_spft.py out --from-cache
       - name: Check extracted ZIP in Windows PowerShell 5.1
         shell: powershell
-        run: ./tests/test_air6_spft.ps1 -Zip "$PWD/rc1.zip"
+        run: ./tests/test_air6_spft.ps1 -Zip "$PWD/out/Air6-r4-SPFT-RC1.zip"

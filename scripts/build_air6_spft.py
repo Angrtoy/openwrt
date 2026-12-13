@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import hashlib
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -163,7 +164,7 @@ def overlay(tmp):
     return fs
 
 
-def build(out):
+def build(out, cached=False):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as work:
         tmp = Path(work)
@@ -178,7 +179,11 @@ def build(out):
         with gzip.open(tmp/'base.gz','rb') as source, image.open('wb') as f:
             shutil.copyfileobj(source, f)
         check(image.stat().st_size == ROM_SIZE and digest(image) == ROM_SHA, 'Incorrect immutable image')
-        with overlay(tmp).open('rb') as source, image.open('ab') as f:
+        if cached:
+            layer = lzma.open(ASSETS/'upper.ext4.xz', 'rb')
+        else:
+            layer = overlay(tmp).open('rb')
+        with layer as source, image.open('ab') as f:
             shutil.copyfileobj(source, f)
         check(image.stat().st_size == SIZE, 'Image must fill exactly p39')
         xml = scatter()
@@ -186,7 +191,8 @@ def build(out):
         (data/'scatter.in').write_bytes(xml)
         shutil.copyfile(ROOT/'tools/spft/flash.xsd',data/'flash.xsd')
         shutil.copyfile(ASSETS/'flash.in',data/'flash.in')
-        subprocess.run(['xmllint','--nonet','--noout','--schema',data/'flash.xsd',data/'flash.in'],check=True)
+        if not cached:
+            subprocess.run(['xmllint','--nonet','--noout','--schema',data/'flash.xsd',data/'flash.in'],check=True)
         for name in ('probe.sh','layout.txt'):
             shutil.copyfile(ASSETS/name,data/name)
         for name in ('Prepare.cmd','Verify.cmd','README.txt'):
@@ -195,6 +201,12 @@ def build(out):
         hashes = '\n'.join(f"    '{p.name}' = '{digest(p)}'" for p in sorted(data.iterdir()))
         script = (ASSETS/'Prepare.ps1').read_text().replace('# FILE_HASHES',hashes)
         (package/'Prepare.ps1').write_bytes(script.replace('\n','\r\n').encode('ascii'))
+        if cached:
+            reference = (ASSETS/'rc1.sha256').read_text().splitlines()
+            check(len(reference) == len([p for p in package.rglob('*') if p.is_file()]), 'Unexpected files')
+            for line in reference:
+                expected, path = line.split()
+                check(digest(package/path) == expected, 'RC1 mismatch: '+path)
         archive = tmp/(NAME+'.zip')
         with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
             for f in sorted(package.rglob('*')):
@@ -216,4 +228,7 @@ def build(out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
-    build(parser.parse_args().output.resolve())
+    parser.add_argument('--from-cache', action='store_true',
+                        help='Use the frozen r4 overlay and verify every release file (Windows)')
+    args = parser.parse_args()
+    build(args.output.resolve(), args.from_cache)
