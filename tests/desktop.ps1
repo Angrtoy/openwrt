@@ -18,15 +18,6 @@ try {
 } finally {
  $proc.Refresh()
  Write-Host "Title [$($proc.MainWindowTitle)]"
- Add-Type -AssemblyName UIAutomationClient
- Add-Type -AssemblyName UIAutomationTypes
- foreach ($v in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)){
-  if($v.Current.ProcessId -eq $proc.Id) {
-   Write-Host "Window [$($v.Current.Name)]"
-   foreach($e in $v.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-    if (!$e.Current.IsOffscreen -and $e.Current.ControlType.ProgrammaticName -match 'Button|Text') {Write-Host "$($e.Current.Name) enabled=$($e.Current.IsEnabled)"}
-   }
-  }
- }
+ Write-Host "Responding $($proc.Responding)"
  if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 }
