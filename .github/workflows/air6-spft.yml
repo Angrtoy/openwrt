@@ -20,7 +20,17 @@ jobs:
             tools/air6-spft
             images
       - name: Rebuild ZIP and check each file against the RC1 manifest
-        run: python scripts/build_air6_spft.py out --from-cache
+        run: python unpack_sp_flash.py --out-dir out
       - name: Check extracted ZIP in Windows PowerShell 5.1
         shell: powershell
         run: ./tests/test_air6_spft.ps1 -Zip "$PWD/out/Air6-r4-SPFT-RC1.zip"
+      - name: Retain the Windows-tested archive for release review
+        uses: actions/upload-artifact@v4
+        with:
+          name: air6-windows-rc1
+          path: |
+            out/Air6-r4-SPFT-RC1.zip
+            out/SHA256SUMS.txt
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
