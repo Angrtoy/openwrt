@@ -2,3 +2,7 @@
 *.ps1 text eol=crlf
 *.sh text eol=lf
 *.py text eol=lf
+tools/air6-spft/* text eol=lf
+tools/air6-spft/*.cmd text eol=crlf
+tools/air6-spft/*.ps1 text eol=crlf
+tests/air6-r4-probe.txt text eol=lf

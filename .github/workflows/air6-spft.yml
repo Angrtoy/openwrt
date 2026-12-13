@@ -1,0 +1,28 @@
+name: Air6 Windows package
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/air6-spft-rc1-validation]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tests
+      - name: Download and pin the RC1 release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api -H 'Accept: application/octet-stream' repos/Angrtoy/openwrt/releases/assets/874256809 > rc1.zip
+          echo 'e349f5e2f98062eaa4bc3f4d92c5b69f0220a9060cd905733db0f74d61bc216e  rc1.zip' | sha256sum -c -
+      - name: Check extracted ZIP in Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/test_air6_spft.ps1 -Zip "$PWD/rc1.zip"
