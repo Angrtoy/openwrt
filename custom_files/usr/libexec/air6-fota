@@ -40,8 +40,11 @@ fetch() {
 mirrors='https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/air6 https://cdn.jsdelivr.net/gh/Angrtoy/openwrt@main/ota/air6'
 error=offline
 found=
+catalog="catalog.txt?format=1&installed=$current"
+# The first deployed client requires the UI transition before the network update.
+[ "$current" != 2026121301 ] || catalog=history/2026121302.txt
 for url in $mirrors; do
- fetch "$url/catalog.txt?format=1" catalog 7 16384 || continue
+ fetch "$url/$catalog" catalog 7 16384 || continue
  head -n 1 catalog >index.json
  tail -n +2 catalog >index.sig
  usign -V -q -p /etc/air6-update.pub -m index.json -x index.sig || { error=signature; continue; }
@@ -89,6 +92,14 @@ sh apply.sh check || fail conflict
 if ! sh apply.sh apply; then
  sh apply.sh rollback && fail restored
  fail failed
+fi
+# LuCI uses the package database mtime for its asset version.
+if grep -q ' www/luci-static/' files; then
+ for db in /lib/apk/db/installed /usr/lib/opkg/status; do
+  [ -f "$db" ] || continue
+  touch -c "$db" || logger -t air6-fota 'LuCI cache refresh deferred'
+  break
+ done
 fi
 rm -f /tmp/luci-indexcache.*.json
 state installed

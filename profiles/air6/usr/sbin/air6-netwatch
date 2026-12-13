@@ -62,11 +62,11 @@ wan_roaming_hold() {
 		return 1
 	fi
 	registration="$(timeout -s KILL 5 mipc_wan_cli --show_register_status 2>/dev/null || true)"
-	if printf '%s\n' "$registration" | grep -qw 'REGISTER_STATE_HOME'; then
+	if printf '%s\n' "$registration" | grep -Eq '(^|[^[:alnum:]_])((MIPC_NW_)?REGISTER_STATE_)?HOME([^[:alnum:]_]|$)'; then
 		rm -f "$ROAMING_HOLD"
 		return 1
 	fi
-	if printf '%s\n' "$registration" | grep -Eq '(^|[^A-Z_])(REGISTER_STATE_)?ROAMING([^A-Z_]|$)'; then
+	if printf '%s\n' "$registration" | grep -Eq '(^|[^[:alnum:]_])((MIPC_NW_)?REGISTER_STATE_)?ROAMING([^[:alnum:]_]|$)'; then
 		printf '%s\n' "$boot_id" > "$ROAMING_HOLD"
 	fi
 	[ -n "$boot_id" ] && [ "$(cat "$ROAMING_HOLD" 2>/dev/null)" = "$boot_id" ]
@@ -194,6 +194,10 @@ probe_family() {
 	if [ "$probe_unknown" -eq 1 ]; then printf 'unknown\n'; else printf 'failed\n'; fi
 }
 
+radio_enabled() {
+    timeout -s KILL 4 mipc_wan_cli --nw_radio_state_get 2>/dev/null |
+        grep -Eq '(^|[^[:alnum:]_])(MIPC_NW_)?RADIO_STATE_ON([^[:alnum:]_]|$)'
+}
 recover_wan() (
 	owner=""
 	read -r owner _ < /proc/self/stat || exit 1
@@ -208,10 +212,11 @@ recover_wan() (
 	   ! grep -q 'md1:4' /sys/kernel/ccci/boot 2>/dev/null || [ "$(get_wan_dev)" != "$wdev" ] || wan_roaming_hold; then
 		exit 1
 	fi
+	radio_enabled || exit 1
 	if release_auto_anchor; then
 		log 'WAN probes failed; released the verified automatic cell anchor'
 	fi
-	if ! wan_disabled && ! wan_roaming_hold && [ ! -f /var/run/air6-sim.pending ]; then
+	if ! wan_disabled && ! wan_roaming_hold && [ ! -f /var/run/air6-sim.pending ] && radio_enabled; then
 		if ifup wan >/dev/null 2>&1; then
 			log "WAN probes failed (dev=${wdev:-none}); requested netifd ifup"
 		else

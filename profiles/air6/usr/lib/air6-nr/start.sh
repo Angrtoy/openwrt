@@ -192,9 +192,17 @@ for _mdw in $(seq 1 15); do
     grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && break
     sleep 2
 done
-timeout -s KILL 10 mipc_wan_cli --nw_radio_state_set 1 >/dev/null 2>&1 || true
+radio_enabled() {
+    timeout -s KILL 4 mipc_wan_cli --nw_radio_state_get 2>/dev/null |
+        grep -Eq '(^|[^[:alnum:]_])(MIPC_NW_)?RADIO_STATE_ON([^[:alnum:]_]|$)'
+}
+if [ "${AIR6_RUN_SUFFIX:-}" = -hotplug ]; then
+    radio_enabled || exit 1
+else
+    timeout -s KILL 10 mipc_wan_cli --nw_radio_state_set 1 >/dev/null 2>&1 || true
+fi
 
-# 1. Wait for SIM ready; if booting without SIM, exit cleanly (air6-netwatch sim_guard will re-trigger upon insertion)
+# 1. Wait for SIM ready; if booting without SIM, exit cleanly (air6-sim-watch will re-trigger upon insertion)
 if ! wait_sim 90; then
     log "SIM not inserted or not ready after 90s; standing by for hot-plug"
     exit 0
@@ -317,7 +325,6 @@ sim_changed=0
 if [ -n "$imsi" ] && [ "$imsi" != "$last" ]; then
     sim_changed=1
     log "SIM change detected ($carrier, plmn=$plmn)"
-    echo "$imsi" >"$state/last_imsi"
     # Clear previous SIM's persistent custom cell lock so swapped SIM starts cleanly
     if [ -n "$last" ] && uci -q get network.rf_lock >/dev/null 2>&1; then
         uci -q delete network.rf_lock
@@ -684,15 +691,22 @@ roaming_hold=/var/run/air6-replay.roaming-hold
 roaming_confirmed=0
 if [ "$user_roam" = "0" ]; then
     wan_registration=$(timeout -s KILL 5 mipc_wan_cli --show_register_status 2>/dev/null || true)
-    if printf '%s\n' "$wan_registration" | grep -Eq '(^|[^[:alnum:]_])(REGISTER_STATE_ROAMING|ROAMING)([^[:alnum:]_]|$)'; then
+    if printf '%s\n' "$wan_registration" | grep -Eq '(^|[^[:alnum:]_])((MIPC_NW_)?REGISTER_STATE_)?ROAMING([^[:alnum:]_]|$)'; then
         roaming_confirmed=1
-    elif printf '%s\n' "$wan_registration" | grep -Eq '(^|[^[:alnum:]_])(REGISTER_STATE_HOME|HOME)([^[:alnum:]_]|$)'; then
+    elif printf '%s\n' "$wan_registration" | grep -Eq '(^|[^[:alnum:]_])((MIPC_NW_)?REGISTER_STATE_)?HOME([^[:alnum:]_]|$)'; then
         rm -f "$roaming_hold"
     fi
 else
     rm -f "$roaming_hold"
 fi
 [ "$(uci -q get network.wan.disabled)" != 1 ] || exit 0
+if [ "${AIR6_RUN_SUFFIX:-}" = -hotplug ]; then
+    radio_enabled || exit 1
+    [ "$(at "AT+CIMI" 5 | grep -E '^[0-9]{14,15}$' | head -n1)" = "$imsi" ] || exit 1
+    if [ "$user_roam" = 0 ] && [ "$roaming_confirmed" = 0 ]; then
+        printf '%s\n' "$wan_registration" | grep -Eq '(^|[^[:alnum:]_])((MIPC_NW_)?REGISTER_STATE_)?HOME([^[:alnum:]_]|$)' || exit 1
+    fi
+fi
 if [ "$roaming_confirmed" = "1" ]; then
     log "Data roaming is disabled by user while registered on ROAMING network; keeping WAN data down"
     printf '%s\n' "$boot" >"$roaming_hold"
@@ -709,6 +723,9 @@ sleep 2
 rm -f /tmp/air6_modem_cache.json
 
 mkdir -p "$boot_dir" "$run"
+if [ "$sim_changed" = 1 ]; then
+    printf '%s\n' "$imsi" >"$state/last_imsi.new" && mv "$state/last_imsi.new" "$state/last_imsi" || exit 1
+fi
 printf "ok\n" >"$boot_dir/completed"
 printf "ok\n" >"$run/completed"
 sync

@@ -15,8 +15,19 @@ desired() {
  [ "$(get default_radio1.mode)" = ap ] && [ "$(get air6_mlo.air6_owner)" = air6-mlo-v1 ] &&
  [ "$(get air6_mlo.mlo)" = 1 ] && [ "$(get air6_mlo.device)" = 'radio0 radio1' ]
 }
+enabled() {
+ [ "$(ubus call "hostapd.$1" get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null || :)" = ENABLED ]
+}
 has5() {
- iw dev air6-mld info 2>/dev/null | grep -Eq 'channel [0-9]+ \(5[0-9]{3} MHz\)'
+ enabled air6-mld && iw dev air6-mld info 2>/dev/null | grep -Eq 'channel [0-9]+ \(5[0-9]{3} MHz\)'
+}
+standalone_ready() {
+ for iface in $(iw dev | awk '$1=="Interface" && $2 ~ /^phy0[.]1-ap[0-9]+$/ {print $2}'); do
+  if enabled "$iface" && iw dev "$iface" info | grep -Eq 'channel [0-9]+ \(5[0-9]{3} MHz\), width: 160 MHz'; then
+   return 0
+  fi
+ done
+ return 1
 }
 restore_mld() {
  [ "$(get air6_mlo.air6_cac_pending)" = 1 ] || return 0
@@ -51,8 +62,7 @@ uci commit wireless
 for x in $(seq 1 24); do
  sleep 4
  desired && [ "$(get air6_mlo.air6_cac_pending)" = 1 ] || exit 0
- status=$(ubus call hostapd.phy0.1-ap0 get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null || :)
- if [ "$status" = ENABLED ] && iw dev phy0.1-ap0 info | grep -q 'width: 160 MHz'; then
+ if standalone_ready; then
   report cac_complete
   break
  fi

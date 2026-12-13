@@ -15,6 +15,10 @@ publish() {
  printf '%s\n' "$1" > "$state.new" && mv "$state.new" "$state"
  logger -t air6-sim "SIM state: $1"
 }
+radio_enabled() {
+    timeout -s KILL 4 mipc_wan_cli --nw_radio_state_get 2>/dev/null |
+        grep -Eq '(^|[^[:alnum:]_])(MIPC_NW_)?RADIO_STATE_ON([^[:alnum:]_]|$)'
+}
 available() {
  [ "$(uci -q get network.wan.disabled)" != 1 ] &&
  [ "$(uci -q get network.wan.proto)" = ql_datacall ] &&
@@ -29,7 +33,7 @@ sample() {
  card=$(timeout -s KILL 4 ql_datacall --show_sim_status 2>/dev/null | tr -d '\r\n ')
  case "$card" in
   QL_SIM_STATUS_COMPLETE_READY|QL_SIM_STATUS_READY) echo ready;;
-  QL_SIM_STATUS_NOT_INSERT|QL_SIM_STATUS_NOT_INSERTED|QL_SIM_STATUS_ABSENT) echo absent;;
+  QL_SIM_STATUS_NOT_INSERT|QL_SIM_STATUS_NOT_INSERTED|QL_SIM_STATUS_NO_SIM|QL_SIM_STATUS_ABSENT) echo absent;;
   *PIN*|*PUK*) echo locked;;
   *) echo unknown;;
  esac
@@ -63,6 +67,7 @@ while sleep 5; do
  prev=$(cat /data/air6-nr/last_imsi 2>/dev/null)
  if [ ! -f "$pending" ] && [ -s "$ready" ] && { [ -z "$prev" ] || [ "$prev" = "$current" ]; }; then publish ready; continue; fi
  [ -z "$(uci -q changes network)" ] && available || continue
+ radio_enabled || { publish radio_wait; continue; }
  [ "$(sample)" = ready ] && [ "$(identity)" = "$current" ] || continue
  : > "$pending"
  publish configuring
@@ -71,8 +76,9 @@ while sleep 5; do
    publish manual; continue
  fi
  if [ "$prev" = "$current" ] && [ -f "/data/air6-nr/$boot/completed" ] &&
+    [ "$(uci -q get network.wan.user_dataroaming || uci -q get network.wan.dataroaming)" = 1 ] &&
     [ "$(uci -q get network.rf_lock.cell_lock_persist)" != 1 ] && [ ! -f /var/run/air6-replay.roaming-hold ]; then
-    available || continue
+    available && radio_enabled || continue
     if [ "$(ubus call network.interface.wan status | jsonfilter -e '@.up')" != true ]; then
       ifup wan >/dev/null 2>&1 || continue
     fi
