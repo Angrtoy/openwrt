@@ -1,9 +1,10 @@
 // Air6 RC4. All writes are performed by the unmodified vendor program.
-// No raw USB protocol, no coordinate clicks and no unattended retry of a download.
+// No raw USB protocol, fixed screen positions, or unattended download retries.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -117,6 +118,28 @@ public sealed class Air6 {
         return ((ValuePattern)control.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
     }
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window,ref Point point);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window,uint flags);
+    static void Press(Process proc, AutomationElement go) {
+        // Qt's synchronous Invoke can hold the accessibility provider until USB connects.
+        // Resolve this button in the verified window, then queue one press/release pair.
+        var rect=go.Current.BoundingRectangle;
+        Require(!rect.IsEmpty && rect.Width>5 && rect.Height>5, "找不到下载按钮。");
+        var point=new Point((int)(rect.Left+rect.Width/2),(int)(rect.Top+rect.Height/2));
+        var target=WindowFromPoint(point);
+        Require(target!=IntPtr.Zero && GetAncestor(target,2)==proc.MainWindowHandle, "下载按钮被遮挡。请查看工具窗口。");
+        var hit=AutomationElement.FromPoint(new System.Windows.Point(point.X,point.Y));
+        Require(hit!=null && hit.Current.ProcessId==proc.Id && hit.Current.IsEnabled &&
+            hit.Current.AutomationId==Download+"frame_3.pushButton_download", "无法确认下载按钮。");
+        Require(ScreenToClient(target,ref point) && point.X>=0 && point.Y>=0, "无法定位下载按钮。");
+        IntPtr at=new IntPtr((point.Y<<16)|(point.X & 0xffff));
+        Require(PostMessage(target,0x0201,new IntPtr(1),at) && PostMessage(target,0x0202,IntPtr.Zero,at),
+            "无法操作下载按钮。请检查工具窗口。");
+    }
+    public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
         var timeout=Stopwatch.StartNew();
         AutomationElement go=null, stop=null;
@@ -137,9 +160,11 @@ public sealed class Air6 {
                 var grid=(GridPattern)view.GetCurrentPattern(GridPattern.Pattern);
                 Require(grid.Current.RowCount==Plan.table.Length,"工具中的分区数量不匹配  "+grid.Current.RowCount);
                 for(int i=0;i<Plan.table.Length;i++) {
-                    Require(grid.GetItem(i,1).Current.Name==Plan.table[i][0],"分区顺序不同  "+Plan.table[i][0]);
+                    var row=Plan.table[i];
+                    Require(grid.GetItem(i,1).Current.Name==row[0],"分区顺序不同  "+row[0]);
+                    Require(Same(grid.GetItem(i,3).Current.Name,Path.Combine(Output,row[1])),"文件路径不同  "+row[1]);
                 }
-                Require(Same(grid.GetItem(0,3).Current.Name,Path.Combine(Output,"misc.img")),"固件路径不匹配。");
+
                 go=Find(root,Download+"frame_3.pushButton_download");
                 stop=Find(root,Download+"frame_3.pushButton_stop");
                 Require(go.Current.IsEnabled && !stop.Current.IsEnabled,"请不要手动操作下载按钮。");
@@ -148,9 +173,7 @@ public sealed class Air6 {
         }
         Require(go!=null,"未自动点击下载。"+reason);
         log("已核对 XML、下载模式及 "+Plan.table.Length+" 项分区。正在启动下载…");
-        var action=(InvokePattern)go.GetCurrentPattern(InvokePattern.Pattern);
-        // Only invoke once. Never retry or stop a potentially active device write.
-        var call=System.Threading.Tasks.Task.Factory.StartNew(()=>action.Invoke());
+        Press(proc,go);
         timeout.Restart();
         while(timeout.Elapsed.TotalSeconds<25) {
             Thread.Sleep(350);
@@ -158,7 +181,7 @@ public sealed class Air6 {
                 log("已进入下载状态。请先接 USB 数据线，再接 Air6 电源。");
                 return;
             }
-            if(call.IsFaulted) break;
+
         }
         throw new Exception("已请求下载，请查看刷机工具状态。不要重复操作或在写入中断电。");
     }
@@ -206,7 +229,10 @@ internal sealed class Launcher : Form {
                     kit.Arm(proc);
                     Log("请看刷机工具进度。出现成功提示前请勿断电或拔线。");
                 } else Log("已打开工具，未点击下载。可切到“回读”备份本机分区。");
-            } catch(Exception ex) {Log(ex.GetBaseException().Message);}
+            } catch(Exception ex) {
+                Log(ex.GetBaseException().Message);
+                Log("请查看工具状态。如已传输请勿断开设备或重复点击。");
+            }
             finally { BeginInvoke(new Action(()=>{busy=false; buttons.Enabled=layout.Enabled=true;})); }
         });
         thread.SetApartmentState(ApartmentState.MTA);
@@ -247,6 +273,7 @@ internal sealed class Launcher : Form {
         FormClosing+=(s,e)=>{if(busy) e.Cancel=true;};
     }
     [STAThread] public static void Main() {
+        Air6.InitDpi();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool owner;
