@@ -13,13 +13,15 @@
 
 </div>
 
-## Windows 线刷包 · 公开测试 RC2
+## Windows 一体刷机包 · 公开测试 RC3
 
-[下载 Windows 刷机包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [分区选择和安装说明](docs/air6-windows.md) · [Windows 测试记录](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
+[下载 Windows 刷机包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc3/Air6-r4-SPFT-RC3.zip) · [分区选择和安装说明](docs/air6-windows.md) · [Windows 测试记录](https://github.com/Angrtoy/openwrt/actions/runs/49105016943)
 
-解压后双击 **Start.cmd**，按当前布局选一次数字，或把之前使用的 scatter XML 拖到它上面。支持原厂 512 MiB、39Wrt、旧版 OpenWrt、AirOS 和已合并的单系统。无需提前开机、ADB、Python 或输入哈希。
+**已包含 SP Flash Tool V6.2124、MediaTek USB 驱动、VC++ 运行库和三套 DA。** 解压后双击 **Start.cmd**。电脑首次使用需要装驱动时按 **D**，已有驱动直接选当前分区布局，也可以拖入之前使用的 scatter XML。菜单会自动复制对应 DA 并打开刷机工具。缺少 VC++ 运行库时按 **R**。
 
-**先备份到电脑。** 双系统重装两套 boot 和 rootfs，单系统重装一套。保留现有分区表、基带和校准。需要自备 SP Flash Tool V6、签名驱动和配套授权 DA_BR.bin。Windows 文件准备与自动匹配测试已通过，实体 USB 写入和冷启动仍待验证。
+支持原厂 512 MiB、39Wrt、旧版 OpenWrt、AirOS 和已合并的单系统。无需提前开机、ADB、Python 或输入哈希。
+
+**先备份到电脑。** 双系统重装两套 boot 和 rootfs，单系统重装一套。保留现有分区表、基带和校准。请核对 **Download Only** 和写入列表。实体驱动安装、设备授权、USB 写入和冷启动仍待验证。
 
 ## 在线更新
 

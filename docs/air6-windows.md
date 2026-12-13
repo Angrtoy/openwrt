@@ -1,14 +1,15 @@
 # Air6 Windows 线刷
 
-[下载 Air6-r4-SPFT-RC2.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc2) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
+[下载 Air6-r4-SPFT-RC3.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc3/Air6-r4-SPFT-RC3.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc3) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49105016943)
 
-这个包用于 Air6 原厂首刷和重装。电脑可以离线准备文件，路由器不必能进入系统。下载成品无需 Python、ADB、管理员终端、指定版本或手填校验值。
+RC3 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运行库和三套下载代理放入同一份 ZIP。电脑可以离线准备刷机文件，无需 Python、ADB 或手填校验值。
 
-## 三步准备
+## 从解压到打开工具
 
-1. 解压到短英文路径，例如 `C:\Air6`，预留约 2 GB。将与设备配套的原版授权下载代理 `DA_BR.bin` 放在 `Start.cmd` 旁边。也可以在生成后放入输出目录的 `download_agent`。
-2. 双击 **Start.cmd**，根据设备**现有分区表**按一次数字。如果保存着上次刷机实际使用的 scatter XML，将它拖到 **Start.cmd** 上就能自动匹配。可选拖放功能使用 Windows PowerShell，普通数字菜单只使用系统自带的 CMD。
-3. 在 SP Flash Tool V6 打开生成目录里的 `download_agent\flash.xml`，确认使用 **Download Only** 并核对写入项。例如选 1 对应 `Air6-Factory\download_agent\flash.xml`。刷机软件、配套签名驱动和厂商代理需另备。
+1. 将 ZIP **完整解压**到短英文路径，例如 `C:\Air6`，预留约 2 GB。在文件夹内双击 **Start.cmd**。
+2. 电脑尚未安装联发科 USB 驱动时按 **D**，按 Windows 向导完成安装。如提示重启，重启后再打开菜单。已装好驱动可以跳过这一步。
+3. 按下表选择**现有布局**，或把上次实际使用的 scatter XML 拖到 Start.cmd 上。菜单会自动准备镜像和下载代理，更新本次配置路径并打开 SP Flash Tool。拖放使用 Windows PowerShell，数字菜单仅使用 CMD。
+4. 确认工具显示 **Download Only**，核对目录和写入项。若未自动载入，请打开生成目录的 `download_agent\flash.xml`。例如选 1 后打开 `Air6-Factory\download_agent\flash.xml`。启动器不会自动写入设备。切换布局前请关闭上一次的工具窗口。
 
 | 选项 | 当前布局 | 特征 | 输出目录 |
 | --- | --- | --- | --- |
@@ -35,7 +36,9 @@ boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系�
 ## 常见问题
 
 - **无法开机**　可直接准备文件。如果 GPT、启动加载器、基带或硬件已经损坏，此系统包无法修复这些故障。
-- **找不到下载代理**　检查 `DA_BR.bin` 与输出目录中的 `flash.xml` 是否在同一个 download_agent 目录。工具、代理、设备及授权必须配套。
+- **工具提示缺少 DLL**　按 **R** 安装随包附带的 x86 VC++ 运行库。刷机程序本身是 32 位，即使在 64 位 Windows 上也需要 x86 版。
+- **菜单未能打开驱动安装程序**　可直接打开 `SPFlashTool\Driver.exe`。Windows 拒绝加载时，请记录错误码，不要关闭系统保护。
+- **找不到下载代理**　重新完整解压并按数字生成。DA_BR.bin 和 flash.xml 应当在同一个 download_agent 文件夹。随包代理对应项目名 fiberhome、softbank 和 evb6990_cpe_mt7990_emmc。项目匹配不能替代设备授权。
 - **分区表或授权报错**　停止并记录错误码、工具版本和原有布局。请勿格式化、增加其他写入项或切换到 Firmware Upgrade。
 - **刷后找不到无线密码**　首次连接使用独立的有线网络，打开 [LuCI](http://192.168.1.1/)，设置管理员密码并查看本机随机生成的无线密码。无线初始配置面向中国大陆相应监管区域。5 GHz 启动需等待雷达侦听。
 
@@ -43,4 +46,6 @@ boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系�
 
 完整源码下运行 `python unpack_sp_flash.py`，Windows 也可双击根目录的构建批处理。Python 3.10+ 会把成品输出到 release_out。使用 POSIX 环境和 e2fsprogs、xmllint 可运行 `python3 scripts/build_air6_spft.py /tmp/air6` 从源码重建三个可写层。
 
-2026-12-13 的 Windows 测试逐项运行了五个数字选项及五次 XML 匹配，检查加载路径、镜像哈希、长度和写入列表。XML 匹配用测试文件，代理复制用占位文件。四套双系统地址与旧包分区资料比对，单系统与原型机读回资料比对。实机内存只读挂载了两种双系统可写层，分别检查 38 个文件和固件管理接口编译。当前为公开测试版。厂商工具加载、设备授权、实际 USB 写入、冷启动、各机型 5G 与 MLO 仍需对应硬件验收。
+工具、驱动及依赖的二进制文件与项目 v26.12.06 的 Windows 发行包逐项比对。SPFlashToolV6.exe 与 Driver.exe 文件本身未附 Authenticode 嵌入式签名。组件来源见 [Components.txt](../tools/air6-spft/Components.txt)。RC3 的启动镜像、只读系统和三个可写层与 RC2 逐字节一致。
+
+Windows 自动测试覆盖五种手动选择与五次 XML 匹配，检查 DA 摘要、历史路径、镜像长度和写入列表。Windows 测试机实际启动了 SP Flash Tool V6.2124，确认主窗口、flash.dll 与 Qt 插件加载成功。实体 Windows 驱动安装、设备授权、实际 USB 下载及刷后冷启动仍需对应设备验收。
