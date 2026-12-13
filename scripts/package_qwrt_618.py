@@ -85,7 +85,7 @@ def main() -> None:
     ap.add_argument("--build-code", type=int, default=2026120203)
     ap.add_argument("--spft-zip", type=Path, help="Optional local path to SPFlashTool.zip to bundle into SP Flash ZIP")
     args = ap.parse_args()
-    if (REPO_DIR / "tools/air6-spft/rc1.sha256").exists():
+    if (REPO_DIR / "tools/air6-spft/Start.cmd").exists():
         ap.error("This historical dual-slot release job cannot update r4. Use unpack_sp_flash.py.")
 
     tag = f"v{args.version}"

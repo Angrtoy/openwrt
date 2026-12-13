@@ -9,3 +9,4 @@ tests/air6-r4-probe.txt text eol=lf
 tools/air6-spft/*.xz binary
 tools/spft/flash.xsd text eol=lf
 images/rootfs.img.gz.part.* binary
+images/boot_*.img.gz binary

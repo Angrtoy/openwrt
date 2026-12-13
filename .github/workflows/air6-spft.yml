@@ -2,7 +2,7 @@ name: Air6 Windows package
 on:
   workflow_dispatch:
   push:
-    branches: [codex/air6-spft-rc1-validation]
+    branches: [codex/air6-spft-rc2-validation]
 permissions:
   contents: read
 jobs:
@@ -19,17 +19,19 @@ jobs:
             tools/spft
             tools/air6-spft
             images
-      - name: Rebuild ZIP and check each file against the RC1 manifest
+      - name: Check geometry and write lists
+        run: python tests/test_air6_spft.py
+      - name: Build the public Windows ZIP
         run: python unpack_sp_flash.py --out-dir out
       - name: Check extracted ZIP in Windows PowerShell 5.1
         shell: powershell
-        run: ./tests/test_air6_spft.ps1 -Zip "$PWD/out/Air6-r4-SPFT-RC1.zip"
+        run: ./tests/test_air6_spft.ps1 -Zip "$PWD/out/Air6-r4-SPFT-RC2.zip"
       - name: Retain the Windows-tested archive for release review
         uses: actions/upload-artifact@v4
         with:
-          name: air6-windows-rc1
+          name: air6-windows-rc2
           path: |
-            out/Air6-r4-SPFT-RC1.zip
+            out/Air6-r4-SPFT-RC2.zip
             out/SHA256SUMS.txt
           retention-days: 1
           compression-level: 0

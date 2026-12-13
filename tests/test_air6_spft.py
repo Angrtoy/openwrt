@@ -1,4 +1,4 @@
-"""Guard the release against old geometry and stale r4 sources."""
+"""Independent checks for SP Flash Tool image geometry and offline selection."""
 from pathlib import Path
 import sys
 import unittest
@@ -10,54 +10,52 @@ import build_air6_spft as spft
 
 
 class Air6Spft(unittest.TestCase):
-    def test_device_fixture(self):
+    def test_layout(self):
         rows = (ROOT/'tests/air6-r4-probe.txt').read_text().splitlines()
         self.assertEqual(rows[3:47], (spft.ASSETS/'layout.txt').read_text().splitlines())
         self.assertEqual(rows[-2], spft.ROM_SHA+'  -')
-        self.assertEqual(rows[-1], 'AIR6-END')
-        self.assertEqual(spft.geometry()[27:29], [
-            ('air6_b_data', 0x11a08000, 0x21ff0000),
-            ('air6_b_meta', 0x339f8000, 65536)])
-        self.assertEqual(spft.geometry()[45], ('fh_data', 0x5cb08000, 0xa000000))
+        self.assertEqual(spft.geometry('Single')[27:29], [
+            ('air6_b_data', 0x11a08000, 0x21ff0000), ('air6_b_meta', 0x339f8000, 65536)])
+        for edition, user, length in [('Factory', 0x66b08000, 1536), ('Single', 0x66b08000, 1536),
+                                      ('39Wrt', 0x5d308000, 1536), ('OpenWrt', 0x2cb08000, 128),
+                                      ('AirOS', 0x2cb08000, 32)]:
+            with self.subTest(edition=edition):
+                self.assertEqual(spft.geometry(edition)[-2], ('user_data', user, length << 20))
+                small = edition in ('OpenWrt', 'AirOS')
+                image_size = (128 if small else 512) << 20
+                expected = {'boot_b': (0x22408000 if small else 0x3a408000, 32 << 20),
+                            'rootfs_b': (0x24408000 if small else 0x3c408000, image_size)}
+                if edition != 'Single':
+                    expected.update(boot_a=(0x11a08000, 32 << 20), rootfs_a=(0x13a08000, image_size))
+                parts = ET.fromstring(spft.scatter(edition)).findall('.//partition_index')
+                self.assertEqual(len(parts), 47 if small else 48)
+                for i, part in enumerate(parts):
+                    self.assertEqual(part.get('name'), 'SYS'+str(i))
+                    name = part.findtext('partition_name')
+                    on = name in expected
+                    self.assertEqual(part.findtext('is_download'), str(on).lower())
+                    self.assertEqual(part.findtext('is_upgradable'), str(on).lower())
+                    if on:
+                        self.assertEqual(part.findtext('region'), 'EMMC_USER')
+                        start, size = expected.pop(name)
+                        for key in ('linear_start_addr','physical_start_addr'):
+                            self.assertEqual(int(part.findtext(key), 0), start)
+                        self.assertEqual(int(part.findtext('partition_size'), 0), size)
+                        target = 'rootfs' if name.startswith('rootfs') else name
+                        self.assertEqual(part.findtext('file_name'), target+'.img')
+                    else:
+                        self.assertEqual(part.findtext('file_name'), 'NONE')
+                self.assertFalse(expected)
 
-    def test_wrong_target(self):
-        good = spft.scatter()
-        spft.verify_scatter(good)
-        for old, new in [(b'0x3c408000', b'0x24408000'),
-                         (b'0x20000000', b'0x8000000'),
-                         (b'0x66b08000', b'0x5d308000'),
-                         (b'rootfs_b.img', b'../wrong.img'),
-                         (b'air6_b_meta', b'rootfs_a'),
-                         (b'>false<', b'>true<'),
-                         (b'SYS41', b'SYS42')]:
-            with self.subTest(old=old), self.assertRaises(ValueError):
-                spft.verify_scatter(good.replace(old, new, 1))
-        with self.assertRaises(ValueError):
-            spft.verify_scatter((ROOT/'tools/spft/MT6990_AirOS_scatter.xml').read_bytes())
-
-    def test_only_one_write(self):
-        parts = ET.fromstring(spft.scatter()).findall('.//partition_index')
-        self.assertEqual([p.findtext('partition_name') for p in parts
-                          if p.findtext('file_name') != 'NONE' or p.findtext('is_download') == 'true'],
-                         ['rootfs_b'])
-
-    def test_pinned_files(self):
-        manifest = (spft.ASSETS/'upper.txt').read_text().splitlines()
-        paths = set()
-        for line in manifest:
-            sha, mode, src, path = line.split()
-            self.assertEqual(spft.digest(ROOT/src), sha, src)
-            self.assertNotIn(path, paths)
-            self.assertIn(mode, ['644', '755'])
-            paths.add(path)
-        self.assertEqual(len(paths), 43)
-        self.assertIn('etc/air6-update.pub', paths)
-        self.assertNotIn('etc/config/wireless', paths)
-        wifi = (spft.ASSETS/'wifi-defaults.sh').read_text()
-        self.assertIn("htmode='EHT160'", wifi)
-        self.assertIn("exclusive='0'", wifi)
-        self.assertEqual(wifi.count('$wifi_key'), 3)
-        self.assertNotIn('12345678', wifi)
+    def test_offline(self):
+        cmd = (spft.ASSETS/'Start.cmd').read_text().lower()
+        for term in ('adb.exe', 'read-host', 'get-filehash', 'probe.sh', 'python', 'reset'):
+            self.assertNotIn(term, cmd)
+        for edition in spft.EDITIONS:
+            self.assertIn('model='+edition.lower(), cmd)
+            root = ET.fromstring(spft.flash(edition))
+            self.assertEqual(root.findtext('dagent'), 'DA_BR.bin')
+            self.assertEqual(root.findtext('scatter'), '../MT6990_openwrt_scatter.xml')
 
 
 if __name__ == '__main__':

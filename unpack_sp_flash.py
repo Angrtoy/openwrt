@@ -1,4 +1,4 @@
-"""Build the Windows RC from pinned files. Do not expand the historical dual-slot set."""
+"""Build the offline Windows package for all five Air6 layouts."""
 import argparse
 from pathlib import Path
 from scripts.build_air6_spft import build
@@ -10,4 +10,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     out = args.out_dir.resolve()
     build(out, cached=True)
-    print('Air6 r4 / air6-512-v1 only. Read README.txt in the ZIP. Output:', out)
+    print('Air6 r4 / five layouts. Read README.txt in the ZIP. Output:', out)
