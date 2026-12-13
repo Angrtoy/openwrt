@@ -1,0 +1,21 @@
+name: Air6 desktop checks
+on:
+  push:
+    branches: [codex/air6-auto-test]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tests
+            tools/air6-spft
+            scripts
+      - name: Run offline UI checks
+        shell: powershell
+        run: ./tests/desktop.ps1
