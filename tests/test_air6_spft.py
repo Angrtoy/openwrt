@@ -27,6 +27,17 @@ class Air6Spft(unittest.TestCase):
                             'rootfs_b': (0x24408000 if small else 0x3c408000, image_size)}
                 if edition != 'Single':
                     expected.update(boot_a=(0x11a08000, 32 << 20), rootfs_a=(0x13a08000, image_size))
+                expected['user_data'] = (user, length << 20)
+                # Independent sector offsets from the reference GPT. B firmware
+                # starts 384 MiB earlier on the two small layouts.
+                for row in rows[3:47]:
+                    n, name, sector, count = row.split()
+                    n = int(n)
+                    if n in (1, 7, 8, 9, 10, 42) or 14 <= n <= 24 or 27 <= n <= 37:
+                        offset = 384 << 20 if small and n >= 27 else 0
+                        if small and n == 42:
+                            offset *= 2
+                        expected[name] = (int(sector)*512-offset, int(count)*512)
                 parts = ET.fromstring(spft.scatter(edition)).findall('.//partition_index')
                 self.assertEqual(len(parts), 47 if small else 48)
                 for i, part in enumerate(parts):
@@ -42,7 +53,12 @@ class Air6Spft(unittest.TestCase):
                             self.assertEqual(int(part.findtext(key), 0), start)
                         self.assertEqual(int(part.findtext('partition_size'), 0), size)
                         target = 'rootfs' if name.startswith('rootfs') else name
+                        if name not in ('md1img_b', 'md1dsp_b', 'boot_a', 'boot_b'):
+                            target = target.removesuffix('_a').removesuffix('_b')
                         self.assertEqual(part.findtext('file_name'), target+'.img')
+                        self.assertEqual(part.findtext('operation_type'), 'UPDATE')
+                        self.assertEqual(part.findtext('type'), 'EXT4_IMG' if name.startswith('mcf') or
+                                         name == 'user_data' else 'NORMAL_ROM')
                     else:
                         self.assertEqual(part.findtext('file_name'), 'NONE')
                 self.assertFalse(expected)

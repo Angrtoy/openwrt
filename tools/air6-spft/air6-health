@@ -1,0 +1,18 @@
+#!/bin/sh
+# Only report known state tokens, never subscriber, address or credential fields.
+for n in 26 39 43 44; do
+    p=/sys/class/block/mmcblk0p$n
+    [ -r "$p/size" ] && echo "p$n sectors=$(cat "$p/size")"
+done
+for m in /mnt/vendor/nvcfg /mnt/vendor/nvdata /mnt/vendor/protect_f /mnt/vendor/protect_s /mnt/vendor/mdota /mnt/vendor/mdota2 /data; do
+    awk -v m="$m" '$2==m {v=$3} END {print m, v ? v : "missing"}' /proc/mounts
+done
+for f in /tmp/air6-storage.ready /tmp/air6-wifi/mt7990_eeprom.bin /var/run/air6-replay.completed /var/run/air6-replay.ready; do
+    if [ -e "$f" ]; then echo "$f present"; else echo "$f missing"; fi
+done
+grep -Eo 'md1:[0-9]+' /sys/kernel/ccci/boot 2>/dev/null || echo md1:unknown
+grep -Eo '(SIM|NETWORK|WIFI|CSQ)=[a-z0-9_-]{1,20}' /tmp/air6-status-led.state 2>/dev/null
+iw dev 2>/dev/null | awk '/type AP$/ {ap++} END {print "APs=" ap+0}'
+if grep -qx mlo_ready /var/run/air6-mlo-cac.state 2>/dev/null; then echo MLO=ready; else echo MLO=pending; fi
+if ubus call network.interface.wan status 2>/dev/null | grep -q '"up":[[:space:]]*true'; then echo WAN=up; else echo WAN=down; fi
+exit 0

@@ -21,6 +21,7 @@ goto fail
 echo.
 echo    Air6 OpenWrt r4   /   SP Flash Tool V6   /   Offline
 echo.
+echo    RC4 overwrites system, modem firmware and user_data. Back up first.
 echo    Choose the CURRENT layout. See README.txt for details.
 echo    Or drag your original scatter XML onto Start.cmd.
 echo.
@@ -76,6 +77,9 @@ set "layer=single512"
 
 :build
 ver >nul
+set "capacity=1536"
+if "%model%"=="AirOS" set "capacity=32"
+if "%model%"=="OpenWrt" set "capacity=128"
 echo Preparing %model% files locally. No device is connected by this script.
 set "out=Air6-%model%"
 if not exist "%out%\download_agent\" mkdir "%out%\download_agent" || goto fail
@@ -85,6 +89,10 @@ if "%model%"=="Single" goto bootB
 copy /y /b "files\boot_a.img" "%out%\boot_a.img" >nul || goto fail
 :bootB
 copy /y /b "files\boot_b.img" "%out%\boot_b.img" >nul || goto fail
+for %%F in (@FIRMWARE@) do (
+    copy /y /b "files\firmware\%%F" "%out%\%%F" >nul || goto fail
+)
+copy /y /b "files\data%capacity%.img" "%out%\user_data.img" >nul || goto fail
 copy /y /b "files\%model%\scatter.in" "%out%\MT6990_openwrt_scatter.xml" >nul || goto fail
 copy /y /b "files\flash.xsd" "%out%\download_agent\flash.xsd" >nul || goto fail
 copy /y /b "files\%model%\DA_BR.bin" "%out%\download_agent\DA_BR.bin" >nul || goto fail
@@ -100,7 +108,7 @@ set "xmlDir=!xmlDir:\=/!"
 endlocal
 if not exist "SPFlashTool\history.ini" goto fail
 echo.
-echo Selected %model%. Use Download Only. Flashing replaces system settings.
+echo Selected %model%. Use Download Only. Flashing replaces system, modem firmware and user_data.
 echo If prompted, open %out%\download_agent\flash.xml
 echo This launcher never starts the device write.
 if defined AIR6_CI goto quit

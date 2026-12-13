@@ -49,6 +49,11 @@ apply_factory_wifi() {
 	grep -q "config wifi-device" /etc/config/wireless 2>/dev/null || exit 0
 	has_existing_ap && exit 0
 
+	# Do not mark a partially enumerated multi-radio board as initialized.
+	for band in 2g 5g; do
+		uci -q show wireless | grep -q "\.band='$band'$" || exit 0
+	done
+
 	# A fresh install uses a unique password. Read it over the wired LAN.
 	wifi_key="$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')"
 	[ "${#wifi_key}" = 32 ] || exit 1

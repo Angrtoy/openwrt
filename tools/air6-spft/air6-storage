@@ -1,0 +1,110 @@
+#!/bin/sh /etc/rc.common
+# Existing Air6 GPT/filesystems only. Never format, seed, or replace calibration.
+START=00
+
+link_partition() {
+    local name="$1" node="$2"
+    case "$name" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+    [ -b "$node" ] || return 1
+    if [ -e "/dev/block/$name" ]; then
+        [ "$(readlink -f "/dev/block/$name")" = "$node" ] || return 1
+    else
+        ln -s "$node" "/dev/block/$name" || return 1
+    fi
+}
+
+mount_existing() {
+    local part="$1" target="$2" opts="$3" source type
+    source="/dev/block/$part"
+    [ -b "$source" ] || return 1
+    if grep -qs " $target " /proc/mounts; then
+        type=$(awk -v p="$target" '$2==p {print $3}' /proc/mounts)
+        [ "$type" = ext4 ] || return 1
+        return 0
+    fi
+    [ "$(blkid -s TYPE -o value "$source")" = ext4 ] || return 1
+    mkdir -p "$target" || return 1
+    mount -t ext4 -o "$opts" "$source" "$target"
+}
+
+discover() {
+    local entry name node
+    mkdir -p /dev/block || return 1
+    for entry in /sys/class/block/mmcblk0p*/uevent; do
+        [ -r "$entry" ] || continue
+        name=$(sed -n 's/^PARTNAME=//p' "$entry")
+        node=$(sed -n 's/^DEVNAME=//p' "$entry")
+        [ -n "$name" ] || continue
+        link_partition "$name" "/dev/$node" || logger -t air6-storage "Cannot link $name"
+    done
+}
+
+active_slot() {
+    local arg lk='' root=''
+    for arg in $(cat /proc/cmdline); do
+        case "$arg" in
+            bootslot=a|bootslot=b) lk=${arg#bootslot=} ;;
+            root=/dev/mmcblk0p26) root=a ;;
+            root=/dev/mmcblk0p39) root=b ;;
+        esac
+    done
+    [ -z "$root" ] || [ -z "$lk" ] || [ "$root" = "$lk" ] || return 1
+    [ -n "$lk$root" ] || return 1
+    echo "${lk:-$root}"
+}
+
+stage_eeprom() {
+    local src=/mnt/vendor/nvcfg/e2p dst=/tmp/air6-wifi/mt7990_eeprom.bin
+    [ -f "$src" ] && [ ! -L "$src" ] && [ "$(wc -c <"$src")" -eq 7680 ] &&
+        [ "$(hexdump -n 2 -v -e '2/1 "%02x"' "$src")" = 9079 ] || return 1
+    mkdir -p /tmp/air6-wifi && cp "$src" "$dst.new" && mv "$dst.new" "$dst"
+}
+
+prepare() {
+    local slot base node failed='' wifi=missing data=ext4
+    discover || return 1
+    # Stage this before S10boot even when the modem or user volume is unavailable.
+    if mount_existing nvcfg /mnt/vendor/nvcfg noatime; then
+        stage_eeprom && wifi=ready
+    else
+        failed=nvcfg
+    fi
+    slot=$(active_slot) || slot=unknown
+    if [ "$slot" = unknown ]; then
+        failed="$failed bootslot"
+    else
+        for base in mcf1 mcf2 connsys_gnss md1img md1dsp spmfw pi_img dpm medmcu sspm mcupm lk tee boot rootfs; do
+            node=$(readlink -f "/dev/block/${base}_$slot")
+            link_partition "$base" "$node" || failed="$failed $base"
+        done
+        mount_existing mcf1 /mnt/vendor/mdota noatime || failed="$failed mdota"
+        mount_existing mcf2 /mnt/vendor/mdota2 noatime || failed="$failed mdota2"
+    fi
+    mount_existing nvdata /mnt/vendor/nvdata noatime || failed="$failed nvdata"
+    mount_existing protect1 /mnt/vendor/protect_f noatime || failed="$failed protect1"
+    mount_existing protect2 /mnt/vendor/protect_s noatime || failed="$failed protect2"
+    if ! mount_existing user_data /data noatime,nodiratime,nosuid,nodev; then
+        data=tmpfs
+        if ! grep -qs ' /data tmpfs ' /proc/mounts; then
+            if grep -qs ' /data ' /proc/mounts || ! mkdir -p /data ||
+               ! mount -t tmpfs -o size=16m,nosuid,nodev,mode=0755 tmpfs /data; then
+                data=failed
+                failed="$failed data"
+            fi
+        fi
+    fi
+    printf 'slot=%s eeprom=%s data=%s missing=%s\n' "$slot" "$wifi" "$data" "${failed:-none}" >/tmp/air6-storage.state
+    logger -t air6-storage "$(cat /tmp/air6-storage.state)"
+    [ -z "$failed" ] && touch /tmp/air6-storage.ready
+}
+
+start() {
+    local attempt
+    [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = softbank,air6 ] || return 1
+    rm -f /tmp/air6-storage.ready
+    for attempt in 1 2 3; do
+        prepare && return 0
+        [ "$attempt" = 3 ] || sleep 1
+    done
+    return 1
+}

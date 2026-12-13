@@ -18,7 +18,7 @@ ROM_SHA = '6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6'
 LAYOUT_SHA = '46adde541dca214637f322ff86b8755b45b22638016c771855859e84b2001a21'
 ROM_SIZE = 84 << 20
 SIZE = 512 << 20
-NAME = 'Air6-r4-SPFT-RC3'
+NAME = 'Air6-r4-SPFT-RC4'
 EPOCH = 1797120000
 
 
@@ -79,10 +79,20 @@ def geometry(edition):
     return parts
 
 
+FIRMWARE = json.loads((ASSETS/'firmware.json').read_text())
+COMPANIONS = 'mcf1 mcf2 connsys_gnss md1img md1dsp spmfw pi_img dpm medmcu sspm mcupm lk tee'.split()
+
+
 def targets(edition):
-    slots = 'b' if edition == 'Single' else 'ab'
-    return {kind+'_'+slot: ('boot_'+slot+'.img' if kind=='boot' else 'rootfs.img')
-            for slot in slots for kind in ['boot', 'rootfs']}
+    images = {'misc': 'misc.img', 'qraw': 'qraw.img', 'user_data': 'user_data.img'}
+    for slot in 'ab':
+        for kind in COMPANIONS:
+            suffix = '_b' if slot == 'b' and kind in ('md1img', 'md1dsp') else ''
+            images[kind+'_'+slot] = kind+suffix+'.img'
+        if slot == 'b' or edition != 'Single':
+            images['boot_'+slot] = 'boot_'+slot+'.img'
+            images['rootfs_'+slot] = 'rootfs.img'
+    return images
 
 
 def flash(edition):
@@ -119,6 +129,8 @@ def scatter(edition):
                       partition_size=hex(size), region=('EMMC_BOOT%d' % (i+1)) if i < 2 else 'EMMC_USER',
                       storage='HW_STORAGE_EMMC', operation_type='UPDATE' if on else op,
                       is_upgradable=str(on).lower(), empty_boot_needed='false', combo_partsize_check='false')
+        if name.startswith('mcf') or name == 'user_data':
+            fields['type'] = 'EXT4_IMG'
         for key, value in fields.items():
             ET.SubElement(node, key).text = value
     ET.indent(root)
@@ -142,7 +154,6 @@ def adapt_dual(upper, mib):
     text = rpc.read_text()
     status = text[text.index('  status:'):text.index('  check:')].rstrip().rstrip(',')
     rpc.write_text(text[:text.index('function run(')] + "return { 'luci.air6firmware': {\n" + status + "\n}};\n")
-    shutil.copyfile(ASSETS/'native-modem.sh', upper/'etc/init.d/air6-md-guard')
     nr = upper/'usr/lib/air6-nr/start.sh'
     nr.write_text(nr.read_text().replace('profile=V86.P56', 'profile=native'))
 
@@ -164,6 +175,7 @@ def stage(top, layer):
         adapt_dual(upper, 128 if layer == 'dual128' else 512)
     links = upper/'etc/rc.d'
     links.mkdir()
+    (links/'S95air6-first-radio').symlink_to('../init.d/air6-first-radio')
     for name, start, stop in [('b-data',96,9), ('sim-watch',96,13), ('netwatch',97,12), ('mlo-cac',98,11)]:
         if name == 'b-data' and layer != 'single512':
             continue
@@ -217,9 +229,9 @@ def overlay(tmp, layer):
 
 
 LAYERS = {
-    'dual128': 'c3bd3e595bb2e9b2fc78d90ac05e539c86ad0eedab21b823120638d067f1aff5',
-    'dual512': '7e18250b430e75b2b9b343f612c3aed6e8133f381efd3f664f936c26866d37a8',
-    'single512': '4f5282784419fe344b1e489c081075040eee9fcae253994f9c040f28a9c7f1b0',
+    'dual128': '15d9ba021a326773b974ecb84fb09b29d1269c21a4becdaf7a9d8da2eeb8a5b4',
+    'dual512': '07c39566752b2728e4f7a17c8fc1d9ffd4a48b32369a6d269709f85a89337db0',
+    'single512': 'a347496d288c2cd321c9688f830e9112e978339cd436a4f9ac823b25c1230b08',
 }
 
 
@@ -246,7 +258,7 @@ def windows_tools(package):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(tools.read(entry))
         # Preserve the tool's connection and integrity settings. Do not offer
-        # the two repartitioning modes in this AP-only installer.
+        # the two repartitioning modes in this fixed-layout installer.
         options = tools.read('option.ini').decode('ascii').splitlines()
         settings = dict(Format_All_Download='false', Firmware_Upgrade='false',
                         Download_Only='true', RiskReminder='true', Update='false')
@@ -260,7 +272,35 @@ def windows_tools(package):
     shutil.copyfile(ASSETS/'Components.txt', package/'Components.txt')
 
 
+def firmware(data):
+    common = data/'firmware'
+    common.mkdir()
+    for name, expected in FIRMWARE.items():
+        if name.startswith('data'):
+            path = data/name
+            source = lzma.open(ASSETS/(name+'.xz'), 'rb')
+        else:
+            path = common/name
+            source = gzip.open(ROOT/'images'/(name+'.gz'), 'rb')
+        with source, path.open('wb') as dest:
+            shutil.copyfileobj(source, dest, MIB)
+            if name == 'md1dsp_b.img':
+                # The public DSP stops at the last payload byte. Write its full
+                # prototype partition so an older image cannot leave a tail.
+                check(dest.tell() == 6507888, name)
+                dest.write(bytes(10*MIB - dest.tell()))
+        check(digest(path) == expected, name)
+    for edition in EDITIONS:
+        selected = targets(edition)
+        for part, _, size in geometry(edition):
+            if part not in selected or part.startswith(('boot_', 'rootfs_')):
+                continue
+            path = data/f'data{size//MIB}.img' if part == 'user_data' else common/selected[part]
+            check(path.stat().st_size == size, f'{edition}: {part}')
+
+
 def payload(tmp, data, cached):
+    firmware(data)
     with (tmp/'base.gz').open('wb') as f:
         for i in range(3):
             with (ROOT/f'images/rootfs.img.gz.part.{i:02}').open('rb') as src:
@@ -304,8 +344,11 @@ def build(out, cached=False):
         data.mkdir(parents=True)
         payload(tmp, data, cached)
         windows_tools(package)
+        shutil.copyfile(ASSETS/'air6-health', package/'air6-health.sh')
         for name in ('Start.cmd', 'Match.ps1', 'README.txt'):
             text = (ASSETS/name).read_text(encoding='utf-8')
+            if name == 'Start.cmd':
+                text = text.replace('@FIRMWARE@', ' '.join(sorted(f for f in FIRMWARE if not f.startswith('data'))))
             (package/name).write_bytes(text.replace('\n','\r\n').encode('utf-8-sig' if name.endswith('.txt') else 'ascii'))
         archive = tmp/(NAME+'.zip')
         with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:

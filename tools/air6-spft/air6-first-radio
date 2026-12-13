@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# Retry after netifd if early hotplug ran before board detection completed.
+START=95
+boot() {
+    [ -e /etc/.qwrt_wifi_mlo_v4 ] && return 0
+    (
+        for delay in 1 5 15; do
+            sleep "$delay"
+            [ -e /etc/.qwrt_wifi_mlo_v4 ] && exit 0
+            [ -e /sys/class/ieee80211/phy0 ] || continue
+            ACTION=add /bin/sh /etc/hotplug.d/ieee80211/99-qwrt-wifi-enable
+        done
+    ) </dev/null >/dev/null 2>&1 &
+}

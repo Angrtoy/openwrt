@@ -1,9 +1,9 @@
 param([Parameter(Mandatory)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $env:AIR6_CI = '1'
-$root = Join-Path $env:RUNNER_TEMP 'Air6 RC3'
+$root = Join-Path $env:RUNNER_TEMP 'Air6 RC4'
 Expand-Archive -LiteralPath $Zip -DestinationPath $root
-$dir = Join-Path $root 'Air6-r4-SPFT-RC3'
+$dir = Join-Path $root 'Air6-r4-SPFT-RC4'
 $tool = Join-Path $dir 'SPFlashTool'
 $tools = @{
     'SPFlashToolV6.exe' = 'fac077bda44dc5c4468e08b77fddee60c1cc0c397d1102d5de799c7fad4a01d1'
@@ -40,9 +40,10 @@ $boot = @{
     'boot_a.img' = '935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0'
     'boot_b.img' = '6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf'
 }
-$dual128 = 'd9eb59e63569df9080ee09ff78315267492d96dc070211943444ff7bc85a8f58'
-$dual512 = '65645aa72e66b41e59175ab07e7a0bfec6fec2c0140a0ae5e769574311ff8500'
-$single = 'ce1c1c834646f02c712320b7c79cc823172a43f34aa0c39c800fc7b5a1fca529'
+$dual128 = '9397a993441756310ece92e25434842376d450533bfb17129d76deecdc21d352'
+$dual512 = 'f3305d187fa7f4a303b41b761d97c7f2ef45668aec01d8694a4c867acd1ca3ce'
+$single = '8cf90351b6fe81e577ac805e471af381ff95a5314c816796faf3353d5552b1ed'
+$firmware = Get-Content -Raw "$PSScriptRoot/../tools/air6-spft/firmware.json" | ConvertFrom-Json
 $cases = @('Factory','39Wrt','OpenWrt','AirOS','Single')
 for ($i=0; $i -lt $cases.Count; $i++) {
     $edition = $cases[$i]
@@ -58,12 +59,18 @@ for ($i=0; $i -lt $cases.Count; $i++) {
     [xml]$xml = Get-Content -Raw -LiteralPath $scatter
     if ($flash.'flash-mode'.project -cne $xml.root.general.config_version.project) { throw 'Project mismatch' }
     $active = @($xml.root.storage_type.partition_index | Where-Object { $_.is_download -ceq 'true' })
-    $targets = 'boot_a rootfs_a boot_b rootfs_b'
-    if ($edition -eq 'Single') { $targets = 'boot_b rootfs_b' }
+    $targets = 'misc mcf1_a mcf2_a mcf1_b mcf2_b connsys_gnss_a md1img_a md1dsp_a spmfw_a pi_img_a dpm_a medmcu_a sspm_a mcupm_a lk_a tee_a'
+    if ($edition -ne 'Single') { $targets += ' boot_a rootfs_a' }
+    $targets += ' connsys_gnss_b md1img_b md1dsp_b spmfw_b pi_img_b dpm_b medmcu_b sspm_b mcupm_b lk_b tee_b boot_b rootfs_b qraw user_data'
     if (($active.partition_name -join ' ') -cne $targets) { throw "Wrong write list $edition" }
     foreach ($part in $active) {
         $file = Join-Path $out $part.file_name
         if ((Get-Item $file).Length -ne [long]$part.partition_size) { throw "Bad length $file" }
+        if ($part.partition_name -notmatch '^(boot|rootfs)_') {
+            $key = $part.file_name
+            if ($key -eq 'user_data.img') { $key = "data$([long]$part.partition_size / 1MB).img" }
+            if ((Get-FileHash -LiteralPath $file).Hash -ne $firmware.$key) { throw "Wrong $file" }
+        }
         if ($part.partition_name -like 'boot_*' -and (Get-FileHash $file).Hash -ne $boot[$part.file_name]) {
             throw "Wrong kernel $edition"
         }

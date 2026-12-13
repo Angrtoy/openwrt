@@ -1,4 +1,4 @@
-Air6 Windows RC3 / third-party components
+Air6 Windows RC4 / third-party components
 
 SPFlashTool/ contains MediaTek SP Flash Tool V6.2124.00.000 (32-bit),
 MediaTek Windows USB Driver setup, its Qt libraries and plugins, and the
