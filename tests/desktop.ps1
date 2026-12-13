@@ -16,7 +16,7 @@ $proc=$a.Open()
 try {
  Start-Sleep 5
  $a.Arm($proc)
- Write-Host 'PASS Auto Factory'
+ Write-Host 'after request'
 } finally {
  $proc.Refresh()
  Write-Host "Title [$($proc.MainWindowTitle)]"
@@ -26,6 +26,22 @@ try {
   Get-Content $_.FullName -Tail 60 | Select-String -Pattern 'wait|state|operation|connect|download|stage|usb|ERROR|fail' | Select-Object -Last 10 | ForEach-Object {Write-Host $_.Line.Substring(0,[Math]::Min($_.Line.Length,190))}
  }
  if($proc.Responding) {
+  Add-Type -AssemblyName System.Drawing
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class UiTest {
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
+}
+'@
+  $image=New-Object Drawing.Bitmap 1200,850
+  $g=[Drawing.Graphics]::FromImage($image)
+  $dc=$g.GetHdc()
+  try { [UiTest]::PrintWindow($proc.MainWindowHandle,$dc,2) } finally {$g.ReleaseHdc($dc)}
+  $image.Save("$PWD\spft.png",[Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose()
+  $image.Dispose()
+
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
   foreach ($v in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)){

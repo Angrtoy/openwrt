@@ -120,20 +120,12 @@ public sealed class Air6 {
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
-    [DllImport("user32.dll")] static extern void mouse_event(uint flags,int x,int y,uint data,UIntPtr extra);
     static void Press(Process proc, AutomationElement go) {
-        var r=go.Current.BoundingRectangle;
-        Require(!r.IsEmpty && r.Width>4 && r.Height>4,"未定位到下载按钮。");
-        int x=(int)(r.Left+r.Width/2),y=(int)(r.Top+r.Height/2);
-        Require(proc.MainWindowHandle==GetForegroundWindow() && SetCursorPos(x,y), "请保持刷机工具在前台。");
-        Thread.Sleep(160);
-        var hit=AutomationElement.FromPoint(new System.Windows.Point(x,y));
-        Require(hit!=null && hit.Current.ProcessId==proc.Id && hit.Current.IsEnabled &&
-            hit.Current.AutomationId==Download+"frame_3.pushButton_download" &&
-            proc.MainWindowHandle==GetForegroundWindow() && Cursor.Position==new Point(x,y),"请勿移动鼠标或切换窗口。");
-        mouse_event(2,0,0,0,UIntPtr.Zero);
-        mouse_event(4,0,0,0,UIntPtr.Zero);
+        var invoke=(InvokePattern)go.GetCurrentPattern(InvokePattern.Pattern);
+        var thread=new Thread(delegate(){try {invoke.Invoke();} catch (Exception) {}});
+        thread.IsBackground=true;
+        thread.SetApartmentState(ApartmentState.MTA);
+        thread.Start();
     }
     public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
@@ -170,17 +162,11 @@ public sealed class Air6 {
         Require(go!=null,"未自动点击下载。"+reason);
         log("已核对 XML、下载模式及 "+Plan.table.Length+" 项分区。正在启动下载…");
         Press(proc,go);
-        timeout.Restart();
-        while(timeout.Elapsed.TotalSeconds<12) {
-            Thread.Sleep(350);
-            if(timeout.ElapsedMilliseconds<1200) log("下载按钮 "+go.Current.IsEnabled+" 停止按钮 "+stop.Current.IsEnabled);
-            if(!go.Current.IsEnabled && stop.Current.IsEnabled) {
-                log("已进入下载状态。请先接 USB 数据线，再接 Air6 电源。");
-                return;
-            }
-
+        for(int n=0;n<6;n++) {
+            Thread.Sleep(1300);
+            proc.Refresh();
+            log("Process: active="+proc.Responding+" window="+proc.MainWindowTitle+" cpu="+proc.TotalProcessorTime+" threads="+proc.Threads.Count);
         }
-        throw new Exception("已请求下载，请查看刷机工具状态。不要重复操作或在写入中断电。");
     }
 }
 
