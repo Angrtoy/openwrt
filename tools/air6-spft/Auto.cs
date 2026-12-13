@@ -118,15 +118,8 @@ public sealed class Air6 {
         return ((ValuePattern)control.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
     }
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    static void Press(Process proc, AutomationElement go) {
-        var invoke=(InvokePattern)go.GetCurrentPattern(InvokePattern.Pattern);
-        var thread=new Thread(delegate(){try {invoke.Invoke();} catch (Exception) {}});
-        thread.IsBackground=true;
-        thread.SetApartmentState(ApartmentState.MTA);
-        thread.Start();
-    }
     public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
         var timeout=Stopwatch.StartNew();
@@ -161,12 +154,28 @@ public sealed class Air6 {
         }
         Require(go!=null,"未自动点击下载。"+reason);
         log("已核对 XML、下载模式及 "+Plan.table.Length+" 项分区。正在启动下载…");
-        Press(proc,go);
-        for(int n=0;n<6;n++) {
-            Thread.Sleep(1300);
-            proc.Refresh();
-            log("Process: active="+proc.Responding+" window="+proc.MainWindowTitle+" cpu="+proc.TotalProcessorTime+" threads="+proc.Threads.Count);
+        // The vendor's Continue / Cancel prompt blocks its Qt accessibility
+        // provider. Leave the choice to the user. Do not send keys to a dialog.
+        var handle=proc.MainWindowHandle;
+        var action=(InvokePattern)go.GetCurrentPattern(InvokePattern.Pattern);
+        var call=System.Threading.Tasks.Task.Factory.StartNew(()=>action.Invoke());
+        bool prompted=false;
+        timeout.Restart();
+        while(!proc.HasExited && timeout.Elapsed.TotalSeconds<180) {
+            Thread.Sleep(250);
+            if(!IsWindowEnabled(handle)) {
+                if(!prompted) log("请查看工具提示。确认风险后点 Continue 继续，点 Cancel 取消。");
+                prompted=true;
+                continue;
+            }
+            if(!call.IsCompleted) continue;
+            if(!go.Current.IsEnabled && stop.Current.IsEnabled) {
+                log("已进入下载状态。请先接 USB 数据线，再接 Air6 电源。");
+                return;
+            }
+            if(prompted || call.IsFaulted || timeout.Elapsed.TotalSeconds>12) break;
         }
+        throw new Exception("已取消或未确认下载状态，请以刷机工具为准。勿重复操作。");
     }
 }
 
@@ -200,9 +209,6 @@ internal sealed class Launcher : Form {
     void Run(bool automatic) {
         if(layout.SelectedIndex<0) {MessageBox.Show(this,"请先选择设备当前的分区布局。"); return;}
         string model=models[layout.SelectedIndex];
-        if(automatic && MessageBox.Show(this,
-            "当前选择  "+layout.Text+"\n\n会清空系统配置和 user_data，更新系统、基带、DSP、LK 等固件。\n保留 GPT、preloader、NV、protect、raw1/2 和 qraw。\n\n请确认已备份、布局正确，路由器已断电且 USB 已拔掉。\n请断开其他待刷设备。进入等待后接入设备会立即开始写入。\n\n确认开始自动刷机？",
-            "Air6   /   "+model,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
         busy=true; buttons.Enabled=layout.Enabled=false; status.Clear();
         var thread=new Thread(delegate() {
             try {
@@ -240,7 +246,7 @@ internal sealed class Launcher : Form {
             "4    AirOS    128 MiB 双系统  ·  user_data 32 MiB",
             "5    Single    已合并的单系统  ·  air6_b_data"});
         Controls.Add(layout);
-        Line("会清空系统配置与 user_data，保留本机 NV 和 qraw。首次刷机请先备份。",153,28,10,Color.SaddleBrown);
+        Line("将重装系统、基带、LK，清空 user_data。请先备份！保留 NV 和 qraw。",153,28,10,Color.SaddleBrown);
         buttons.SetBounds(30,190,590,47); Controls.Add(buttons);
         ActionButton("安装 USB 驱动",0,132,false,()=>Install("Driver.exe"));
         ActionButton("VC++ x86",142,100,false,()=>Install("VC_redist.x86.exe"));
@@ -251,8 +257,8 @@ internal sealed class Launcher : Form {
         status.ScrollBars=ScrollBars.Vertical; status.ForeColor=ink; Controls.Add(status);
         Line("仅在提示等待连接后接入目标设备。进度和结果以 SP Flash Tool 为准。",427,34,10,accent);
         kit=new Air6(AppDomain.CurrentDomain.BaseDirectory,Log);
-        Log("准备就绪。自动刷机会完成校验，载入 XML 并点击一次“下载”。");
-        Log("如需回读备份，点“仅准备 / 备份”，再在工具内操作。");
+        Log("自动刷机会校验文件并请求下载。请在工具中确认 Continue 或取消 Cancel。");
+        Log("请断开其他待刷设备，确认后接入设备将直接写入。首次刷机请先回读备份。");
         FormClosing+=(s,e)=>{if(busy) e.Cancel=true;};
     }
     [STAThread] public static void Main() {

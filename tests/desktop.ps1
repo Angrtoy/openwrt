@@ -14,10 +14,58 @@ $opt=Join-Path $a.Tool 'option.ini'
 (Get-Content $opt) -replace 'EnableTrace=false','EnableTrace=true' | Set-Content -Encoding ASCII $opt
 $proc=$a.Open()
 try {
- Start-Sleep 5
+ Start-Sleep 6
+# Simulate the operator only on a fresh hosted VM without any USB device.
+# This helper is test-only and never packaged in the application.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public class SimulatedUser {
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w,out int p);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w,out Rect r);
+    [DllImport("user32.dll")] static extern int GetWindowText(IntPtr w,StringBuilder s,int n);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
+    public static string Status="none";
+    public static void Confirm(IntPtr main,int expected) {
+        var t=new Thread(delegate(){
+            for(int i=0;i<160;i++){
+                Thread.Sleep(200);
+                if(IsWindowEnabled(main))continue;
+                var h=GetLastActivePopup(main);
+                if(h==main || h==IntPtr.Zero)continue;
+                int id; GetWindowThreadProcessId(h,out id);
+                StringBuilder title=new StringBuilder(100);
+                GetWindowText(h,title,100);
+                Rect r; GetClientRect(h,out r);
+                Status=title+" "+r.right+"x"+r.bottom;
+                if(id!=expected || title.ToString()!="Warning" || r.right<165 || r.right>240 || r.bottom<70 || r.bottom>125)return;
+                Thread.Sleep(400);
+                IntPtr pt=new IntPtr(((r.bottom-21)<<16)|50);
+                PostMessage(h,0x200,IntPtr.Zero,pt);
+                PostMessage(h,0x201,new IntPtr(1),pt);
+                Thread.Sleep(80);
+                PostMessage(h,0x202,IntPtr.Zero,pt);
+                Status+=" Continue sent";
+                return;
+            }
+        });
+        t.IsBackground=true;
+        t.Start();
+    }
+}
+'@
+$proc.Refresh()
+[SimulatedUser]::Confirm($proc.MainWindowHandle,$proc.Id)
+
  $a.Arm($proc)
  Write-Host 'after request'
 } finally {
+ Write-Host ([SimulatedUser]::Status)
  $proc.Refresh()
  Write-Host "Title [$($proc.MainWindowTitle)]"
  Write-Host "Responding $($proc.Responding)"
