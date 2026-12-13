@@ -41,6 +41,9 @@ class Air6Catalog(unittest.TestCase):
                 digest, path = line.split()
                 self.assertEqual(sha((ROOT / 'custom_files' / path.lstrip('/')).read_bytes()), digest)
             rows = contents['files'].decode().splitlines()
+            expected = {'files', 'guards', 'SHA256SUMS'}
+            expected.update('payload/' + row.split()[-1] for row in rows)
+            self.assertEqual(set(contents), expected)
             self.assertTrue(rows[-1].endswith(' etc/air6-ota-version.json'))
             for row in rows:
                 digest, _, _, _, path = row.split()

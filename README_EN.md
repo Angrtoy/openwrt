@@ -14,7 +14,7 @@
 
 </div>
 
-The current development target is the prototype with a 512 MiB root filesystem, version 26.12.07-r3. Use **System → Air6 Firmware → Check for updates** on provisioned devices running build 2026121302. [Profile and update scope](docs/air6-profile.md). Do not use the earlier full images on this hardware layout.
+The current development target is the prototype with a 512 MiB root filesystem, version 26.12.07-r4. Use **System → Air6 Firmware → Check for updates** on provisioned devices running build 2026121303. [Profile and update scope](docs/air6-profile.md). Do not use the earlier full images on this hardware layout.
 
 <details>
 <summary>Archived full firmware documentation for legacy dual-system devices only</summary>

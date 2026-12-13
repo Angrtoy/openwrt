@@ -27,7 +27,7 @@ function invoke(method,args) {
  try {
   const c=cursor();c.load('wireless');c.load('air6_mlo');
   const bus=connect();
-  const reload=()=>system('(sleep 1; /sbin/wifi reload >/tmp/air6-mlo-reload.log 2>&1) </dev/null >/dev/null 2>&1 &');
+  const reload=()=>system('(sleep 1; if [ -x /usr/sbin/air6-mlo-cac ]; then /usr/sbin/air6-mlo-cac apply; else /sbin/wifi reload; fi >/tmp/air6-mlo-reload.log 2>&1) </dev/null >/dev/null 2>&1 &');
   const service=create(c,{
    board:()=>json(readfile('/etc/board.json') || '{}'),
    hostapd_status:()=>bus?bus.call('hostapd','status',{}):null,

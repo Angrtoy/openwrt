@@ -43,6 +43,7 @@ found=
 catalog="catalog.txt?format=1&installed=$current"
 # The first deployed client requires the UI transition before the network update.
 [ "$current" != 2026121301 ] || catalog=history/2026121302.txt
+[ "$current" != 2026121302 ] || catalog=history/2026121303.txt
 for url in $mirrors; do
  fetch "$url/$catalog" catalog 7 16384 || continue
  head -n 1 catalog >index.json

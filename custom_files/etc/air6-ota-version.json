@@ -1,7 +1,7 @@
 {
   "name": "Air6 OpenWrt",
-  "version": "26.12.07-r3",
-  "buildCode": 2026121303,
+  "version": "26.12.07-r4",
+  "buildCode": 2026121304,
   "releasedAt": "2026-12-13",
   "kernel": "6.18.65",
   "theme": "aurora",
