@@ -23,11 +23,23 @@ try {
  Write-Host "Title: $($main.Current.Name)"
  $elements=$main.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
  Write-Host "Count $($elements.Count)"
+
  foreach ($e in $elements) {
-   $c=$e.Current
-   if ($c.IsOffscreen) {continue}
-   $v=''
-   try {$v=$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value} catch {}
-   Write-Host "$($c.ControlType.ProgrammaticName) [$($c.Name)] class=$($c.ClassName) id=$($c.AutomationId) key=$($c.AcceleratorKey) enabled=$($c.IsEnabled) value=$v patterns=$($e.GetSupportedPatterns().ProgrammaticName)"
+   if ($e.Current.AutomationId -like '*.FileLoadFrame.tableView') {
+     $grid=$e.GetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern)
+     Write-Host "rows=$($grid.Current.RowCount) cols=$($grid.Current.ColumnCount)"
+     foreach($r in 0,1,31,32) {
+       for($j=0;$j -lt $grid.Current.ColumnCount;$j++) {
+         try { $el=$grid.GetItem($r,$j); Write-Host "Cell $r,$j=[$($el.Current.Name)]" } catch {Write-Host $_}
+       }
+     }
+   }
+   if ($e.Current.AutomationId -like '*.DownloadWidget.frame_3.pushButton_download') { $go=$e }
+   if ($e.Current.AutomationId -like '*.DownloadWidget.frame_3.pushButton_stop') { $halt=$e }
  }
+ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'USB\VID*')) { throw 'Need isolated VM' }
+ $go.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+ Start-Sleep 3
+ Write-Host "download=$($go.Current.IsEnabled) stop=$($halt.Current.IsEnabled)"
+ if ($halt.Current.IsEnabled) {$halt.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
 } finally { if(!$proc.HasExited) {Stop-Process -Id $proc.Id -Force} }
