@@ -120,14 +120,20 @@ public sealed class Air6 {
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags,int x,int y,uint data,UIntPtr extra);
     static void Press(Process proc, AutomationElement go) {
-        go.SetFocus();
-        Thread.Sleep(200);
-        var hit=AutomationElement.FocusedElement;
+        var r=go.Current.BoundingRectangle;
+        Require(!r.IsEmpty && r.Width>4 && r.Height>4,"未定位到下载按钮。");
+        int x=(int)(r.Left+r.Width/2),y=(int)(r.Top+r.Height/2);
+        Require(proc.MainWindowHandle==GetForegroundWindow() && SetCursorPos(x,y), "请保持刷机工具在前台。");
+        Thread.Sleep(160);
+        var hit=AutomationElement.FromPoint(new System.Windows.Point(x,y));
         Require(hit!=null && hit.Current.ProcessId==proc.Id && hit.Current.IsEnabled &&
-            hit.Current.AutomationId==Download+"frame_3.pushButton_download", "无法确认下载按钮焦点。");
-        Require(proc.MainWindowHandle==GetForegroundWindow(), "请保持刷机工具在前台。");
-        SendKeys.SendWait(" ");
+            hit.Current.AutomationId==Download+"frame_3.pushButton_download" &&
+            proc.MainWindowHandle==GetForegroundWindow() && Cursor.Position==new Point(x,y),"请勿移动鼠标或切换窗口。");
+        mouse_event(2,0,0,0,UIntPtr.Zero);
+        mouse_event(4,0,0,0,UIntPtr.Zero);
     }
     public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
