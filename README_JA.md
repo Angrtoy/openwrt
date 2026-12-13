@@ -13,10 +13,10 @@
 
 </div>
 
-現在の開発基準は 512 MiB ルート領域の試作機、26.12.07-r4 です。対応済みのビルド 2026121303 で **システム → Air6 ファームウェア → 更新を確認** を選びます。[対象と更新手順](docs/air6-profile.md)。従来のイメージはこの構成に使用できません。
+## Windows · RC2 公開テスト
 
-## Windows 保守パッケージ · RC1
+[Windows 版をダウンロード](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [構成一覧](docs/air6-windows.md) · [Windows テスト](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
 
-起動できる `air6-512-v1` 移行済み端末専用です。**再インストールすると設定とプラグインが消去されます。** 工場出荷状態、デュアルシステム、39Wrt、起動不能な端末は対象外です。Windows 実機での書き込みと電源再投入の試験は未完了です。
+展開後に **Start.cmd** を開き、現在のパーティション構成を選択します。以前使用した scatter XML のドラッグにも対応します。1 は工場出荷時の 512 MiB、2 は 39Wrt、3 は OpenWrt 128 MiB、4 は AirOS 128 MiB、5 は移行済み単一システムです。端末の起動、ADB、Python、ハッシュ入力は不要です。
 
-[適用条件](docs/air6-windows.md)と[同梱手順](tools/air6-spft/README.txt)を確認し、まず `Verify.cmd` を実行します。正規の DA を用意して対象の端末を 1 台だけ接続し、`Prepare.cmd` で確認します。不一致の場合は中止してください。Download Only で rootfs_b のみを選択します。ソースから作成する場合は Python 3.10 以降で `python unpack_sp_flash.py` を実行します。[旧版](https://github.com/Angrtoy/openwrt/tree/v26.12.07)とは互換性がありません。
+事前にバックアップしてください。デュアル構成では両方のシステムを置き換えます。パーティション表、モデム、校正領域は維持します。SP Flash Tool V6、ドライバーと正規の DA_BR.bin は別途必要です。実機での USB 書き込みと電源再投入は未検証です。移行済みの r3 は[署名付き差分](docs/air6-profile.md)で更新できます。

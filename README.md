@@ -13,16 +13,14 @@
 
 </div>
 
-当前开发基线为 512 MiB 根分区原型机，版本 26.12.07-r4。已适配设备进入 **系统 → Air6 固件 → 检查更新**。仅从 2026121303 安装此差分，保留配置。请先阅读[适用范围与更新说明](docs/air6-profile.md)。旧版完整镜像不适用于这台原型机。
+## Windows 线刷包 · 公开测试 RC2
 
-## Windows 维护包 · RC1
+[下载 Windows 刷机包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [分区选择和安装说明](docs/air6-windows.md) · [Windows 测试记录](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
 
-仅适用于能正常开机且已经迁移到 `air6-512-v1` 的设备。**重装将清除系统配置和插件。** 仅写入 rootfs_b。原厂机、双系统、39Wrt 和无法开机的设备请勿使用。当前仍需实体 Windows 下载和冷启动验收。
+解压后双击 **Start.cmd**，按当前布局选一次数字，或把之前使用的 scatter XML 拖到它上面。支持原厂 512 MiB、39Wrt、旧版 OpenWrt、AirOS 和已合并的单系统。无需提前开机、ADB、Python 或输入哈希。
 
-- [适用范围、备份与预检](docs/air6-windows.md) · [包内说明](tools/air6-spft/README.txt)
-- 成品解压后先运行 `Verify.cmd`。确认有相符的厂商代理和合法授权，再用 `Prepare.cmd` 对接入的唯一设备做只读检查。检查失败必须停止。
-- 源码构建需要 Python 3.10+。运行 `python unpack_sp_flash.py` 将 ZIP 输出到 `release_out`。
+**先备份到电脑。** 双系统重装两套 boot 和 rootfs，单系统重装一套。保留现有分区表、基带和校准。需要自备 SP Flash Tool V6、签名驱动和配套授权 DA_BR.bin。Windows 文件准备与自动匹配测试已通过，实体 USB 写入和冷启动仍待验证。
 
-## 原型机验证范围
+## 在线更新
 
-r4 在线更新后在原型机上完成三次软件重启，验证 5G 恢复与 MLO 终端联网。模拟 SIM 移除后完成重拨。实体卡座插拔和新装镜像冷启动仍待验收。历史版本资料保留在 [旧版仓库快照](https://github.com/Angrtoy/openwrt/tree/v26.12.07)，其线刷目录与本版不兼容。
+已迁移的单系统 r3 可进入 **系统 → Air6 固件 → 检查更新**，通过[签名差分](docs/air6-profile.md)升级到 r4。双系统使用对应布局的完整线刷包。完整源码可运行 `python unpack_sp_flash.py` 生成 Windows ZIP。

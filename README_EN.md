@@ -13,10 +13,10 @@
 
 </div>
 
-The current development target is the prototype with a 512 MiB root filesystem, version 26.12.07-r4. Use **System → Air6 Firmware → Check for updates** on provisioned devices running build 2026121303. [Profile and update scope](docs/air6-profile.md). Do not use the earlier full images on this hardware layout.
+## Windows · RC2 public test
 
-## Windows maintenance package · RC1
+[Download the Windows ZIP](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [Layout guide](docs/air6-windows.md) · [Windows checks](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
 
-For bootable, already migrated `air6-512-v1` devices only. **Reinstallation erases system settings and plugins.** Stock, dual-system, 39Wrt and unbootable units are excluded. Hardware download and cold boot on a Windows bench are pending.
+Extract the archive and open **Start.cmd**. Select the existing layout or drop the previous scatter XML on the script. Select 1 for Factory 512 MiB, 2 for 39Wrt, 3 for OpenWrt 128 MiB, 4 for AirOS 128 MiB or 5 for the migrated single system. No running OS, ADB, Python or typed checksum required.
 
-Read the [compatibility checks](docs/air6-windows.md) and [package instructions](tools/air6-spft/README.txt). Run `Verify.cmd` first. With an authorized vendor DA, run `Prepare.cmd` against one device. Stop on any mismatch. Only rootfs_b may be selected in Download Only mode. Build from a complete checkout with Python 3.10+ using `python unpack_sp_flash.py`. The [legacy release](https://github.com/Angrtoy/openwrt/tree/v26.12.07) uses an incompatible layout.
+Back up first. Dual-system installs replace both boot and root images. Single-system installs replace one pair. The package preserves the partition map, modem and calibration. Supply SP Flash Tool V6, drivers and the matching authorized DA_BR.bin. Hardware download and cold boot are pending. The [signed delta](docs/air6-profile.md) remains available for migrated r3 devices.

@@ -1,34 +1,46 @@
-# Air6 r4 的 Windows 维护包
+# Air6 Windows 线刷
 
-**RC1 仅供已完成单系统迁移、可以正常启动的 air6-512-v1 设备验证。** 此包重装系统会清除网络配置、管理密码、插件、无线密钥和存放在系统分区里的更新备份。先保存同机备份，并确认具备独立恢复条件。正在使用 r3 的机器优先选择 [LuCI 签名差分](air6-profile.md)。
+[下载 Air6-r4-SPFT-RC2.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc2/Air6-r4-SPFT-RC2.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc2) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49103741821)
 
-## 刷写前
+这个包用于 Air6 原厂首刷和重装。电脑可以离线准备文件，路由器不必能进入系统。下载成品无需 Python、ADB、管理员终端、指定版本或手填校验值。
 
-1. 使用 Windows 10/11 x64。核对随包清单中的 ZIP SHA-256，解压到空的短英文路径，例如 `C:\Air6`。双击 `Verify.cmd`，确认看到 PASS。此时仅验证本地文件。
-2. 准备经授权且与此 Air6 匹配的 SP Flash Tool V6.2124、签名驱动、厂商原版下载代理及其独立 SHA-256。将代理放入 `vendor\DA_BR.bin`。把 Google 官方 Platform-Tools 整个目录解压到包内，使 `platform-tools\adb.exe` 存在。不要用文件自身算出的值代替供应方校验值。脚本执行受限时请使用管理员批准的环境。
-3. 电脑只接这一台正常开机且已授权调试的 Air6。运行 `Prepare.cmd`，输入供应方提供的代理校验值。自动预检通过后输入 `RESET` 只会在本地生成文件，不会写入设备。任何报错都应停止，不能复用旧的 READY 文件夹或借用别人生成的 XML。
-4. 阅读包中 [README.txt](../tools/air6-spft/README.txt)。在工具内加载 `READY\download_agent\flash.xml`，确认项目和区域正确。只接受 **Download Only** 且仅选中 **rootfs_b**。提示 GPT 不匹配、需要额外文件、DA 或认证失败时请停止并保存错误码。禁止格式化、Firmware Upgrade 或手工增加写入项。
-5. 实验室验收需要记录工具加载结果、授权、实际写入范围、断电启动与版本，再检查 LAN、5G 自动拨号、SIM 插拔、MLO 终端地址、网关、DNS、外网和签名更新。启动后先在隔离的有线网络通过 [LuCI](http://192.168.1.1/) 设置管理员密码，查看并更换随机生成的无线密码。无线默认值面向中国大陆适用区域，5 GHz 使用信道 36 和 EHT160，保留雷达侦听。
+## 三步准备
 
-## 设备范围
+1. 解压到短英文路径，例如 `C:\Air6`，预留约 2 GB。将与设备配套的原版授权下载代理 `DA_BR.bin` 放在 `Start.cmd` 旁边。也可以在生成后放入输出目录的 `download_agent`。
+2. 双击 **Start.cmd**，根据设备**现有分区表**按一次数字。如果保存着上次刷机实际使用的 scatter XML，将它拖到 **Start.cmd** 上就能自动匹配。可选拖放功能使用 Windows PowerShell，普通数字菜单只使用系统自带的 CMD。
+3. 在 SP Flash Tool V6 打开生成目录里的 `download_agent\flash.xml`，确认使用 **Download Only** 并核对写入项。例如选 1 对应 `Air6-Factory\download_agent\flash.xml`。刷机软件、配套签名驱动和厂商代理需另备。
 
-| 核验项 | 允许值 |
-| --- | --- |
-| 系统 | softbank,air6，Linux 6.18.65，原生 V86.P56 配套镜像 |
-| 存储 | eMMC 每扇区 512 字节，7634944 个扇区，[44 行实际布局](../tools/air6-spft/layout.txt) 逐项相同 |
-| 额外数据卷 | p25 为 air6_b_data，p26 为 64 KiB 布局信息区 |
-| 系统目标 | p39，EMMC_USER，起点 `0x3C408000`，长度 `0x20000000`，最后一个字节 `0x5C407FFF` |
-| 明确排除 | 原厂首刷、救砖、双系统、128 MiB、39Wrt 和尾部分区不同的其他 512 MiB 布局 |
+| 选项 | 当前布局 | 特征 | 输出目录 |
+| --- | --- | --- | --- |
+| 1 | Factory · 512 MiB | 有 fh_data 和两套系统，user_data 从 0x66B08000 开始 | Air6-Factory |
+| 2 | 39Wrt · 512 MiB | 有 39wrt_info，user_data 从 0x5D308000 开始 | Air6-39Wrt |
+| 3 | OpenWrt · 128 MiB | user_data 大小为 128 MiB | Air6-OpenWrt |
+| 4 | AirOS · 128 MiB | user_data 大小为 32 MiB | Air6-AirOS |
+| 5 | Single · 512 MiB | 有 air6_b_data 和 air6_b_meta | Air6-Single |
 
-程序读取内核运行中的分区名称、起点与长度，确认当前根设备和数据卷标签，并比对基带、DSP、内核与 84 MiB 只读系统的 SHA-256。此检查不验证备用 GPT 的 CRC 或硬件授权。预检结束后工具不会绑定 USB 设备，换机须从头预检。只保留一项写入，跳过分区表、启动镜像、基带、校准、独立数据卷及用户数据分区。
+同名系统可以装在不同分区表上。例如在原厂 512 MiB 布局上安装 OpenWrt 后，如果没有重新分区，下次仍选 1。拖入文件时使用原来的 scatter，不要用 flash.xml。菜单不读取硬件，选择错误会写到其他分区。如不清楚布局，先查同机的分区资料。
 
-## 构建与验证
+## 写入范围
 
-- 下载源码后运行 `python unpack_sp_flash.py` 或 Windows 根目录的批处理。需要 Python 3.10+ 和完整的 images 分片。默认使用经过校验的可写层，文件输出在 release_out。直接使用成品 ZIP 无需 Python。
-- 从头构建请在有 e2fsprogs、xmllint 的 POSIX 环境运行 `python3 scripts/build_air6_spft.py /tmp/air6-out`。构建器只读取公共镜像和 [43 项清单](../tools/air6-spft/upper.txt)，重建 ext4 文件系统、校正属主和时间、执行 e2fsck、读回文件与符号链接，再按厂商 XSD 校验入口 XML。内核与只读系统的版本约束不变。恢复出厂会丢失可写层，切勿执行。
-- Windows 路径使用 [文件校验清单](../tools/air6-spft/rc1.sha256) 比对十个解压文件。不同压缩库生成的 ZIP 哈希可能不同，应使用与具体 ZIP 同批次的 SHA256SUMS.txt。
-- [Windows 自动测试](https://github.com/Angrtoy/openwrt/actions/workflows/air6-spft.yml) 覆盖 PowerShell 5.1、解压、XML 相对路径、错误布局、代理校验值不符、残留输出和损坏镜像。模拟代理只用于测试复制和路径解析。未运行厂商刷机程序，尚无实体 Windows USB 写入及刷后冷启动验收。通过检查不代表特定工具版本和设备一定接受此包。
+**请先把备份保存到电脑。** 选项 1 至 4 会重装两套系统，包括原有备用系统。选项 5 只重装一套。系统设置、插件和系统内的备份都会被替换。保留 GPT、启动加载器、基带、校准及独立用户数据分区。不会改变活动槽或合并分区。
 
-### RC1 记录
+| 布局 | boot_a | rootfs_a | boot_b | rootfs_b |
+| --- | --- | --- | --- | --- |
+| 512 MiB 双系统 | 0x11A08000 | 0x13A08000 | 0x3A408000 | 0x3C408000 |
+| 128 MiB 双系统 | 0x11A08000 | 0x13A08000 | 0x22408000 | 0x24408000 |
+| 512 MiB 单系统 | 保留数据 | 保留布局信息 | 0x3A408000 | 0x3C408000 |
 
-2026-12-13 从原型机读取的分区与固件摘要符合预检条件。将成品镜像的 428 MiB 可写层复制到同机内存，内核以只读方式挂载 ext4，43 个文件摘要、四个服务的启动链接和构建号均核对通过。测试后卸载并删除临时文件，未在设备上重装系统。[Windows 构建与测试日志](https://github.com/Angrtoy/openwrt/actions/runs/49102427404) 使用脱敏采集结果作为输入。仓库中 `tools/spft` 的旧双系统模板仅供历史构建使用，切勿把它直接载入本次刷机。
+boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系统使用同一份 rootfs 文件。每份 rootfs 均含 84 MiB 只读系统，其余空间为重建的 ext4 可写层。单系统保留 [签名差分更新](air6-profile.md)，双系统使用对应布局的完整线刷包更新。请勿清空可写层。
+
+## 常见问题
+
+- **无法开机**　可直接准备文件。如果 GPT、启动加载器、基带或硬件已经损坏，此系统包无法修复这些故障。
+- **找不到下载代理**　检查 `DA_BR.bin` 与输出目录中的 `flash.xml` 是否在同一个 download_agent 目录。工具、代理、设备及授权必须配套。
+- **分区表或授权报错**　停止并记录错误码、工具版本和原有布局。请勿格式化、增加其他写入项或切换到 Firmware Upgrade。
+- **刷后找不到无线密码**　首次连接使用独立的有线网络，打开 [LuCI](http://192.168.1.1/)，设置管理员密码并查看本机随机生成的无线密码。无线初始配置面向中国大陆相应监管区域。5 GHz 启动需等待雷达侦听。
+
+## 构建和测试
+
+完整源码下运行 `python unpack_sp_flash.py`，Windows 也可双击根目录的构建批处理。Python 3.10+ 会把成品输出到 release_out。使用 POSIX 环境和 e2fsprogs、xmllint 可运行 `python3 scripts/build_air6_spft.py /tmp/air6` 从源码重建三个可写层。
+
+2026-12-13 的 Windows 测试逐项运行了五个数字选项及五次 XML 匹配，检查加载路径、镜像哈希、长度和写入列表。XML 匹配用测试文件，代理复制用占位文件。四套双系统地址与旧包分区资料比对，单系统与原型机读回资料比对。实机内存只读挂载了两种双系统可写层，分别检查 38 个文件和固件管理接口编译。当前为公开测试版。厂商工具加载、设备授权、实际 USB 写入、冷启动、各机型 5G 与 MLO 仍需对应硬件验收。
