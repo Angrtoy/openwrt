@@ -118,26 +118,18 @@ public sealed class Air6 {
         return ((ValuePattern)control.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
     }
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
-    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window,ref Point point);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
-    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window,uint flags);
     static void Press(Process proc, AutomationElement go) {
-        // Qt's synchronous Invoke can hold the accessibility provider until USB connects.
-        // Resolve this button in the verified window, then queue one press/release pair.
-        var rect=go.Current.BoundingRectangle;
-        Require(!rect.IsEmpty && rect.Width>5 && rect.Height>5, "找不到下载按钮。");
-        var point=new Point((int)(rect.Left+rect.Width/2),(int)(rect.Top+rect.Height/2));
-        var target=WindowFromPoint(point);
-        Require(target!=IntPtr.Zero && GetAncestor(target,2)==proc.MainWindowHandle, "下载按钮被遮挡。请查看工具窗口。");
-        var hit=AutomationElement.FromPoint(new System.Windows.Point(point.X,point.Y));
+        go.SetFocus();
+        Thread.Sleep(200);
+        var hit=AutomationElement.FocusedElement;
         Require(hit!=null && hit.Current.ProcessId==proc.Id && hit.Current.IsEnabled &&
-            hit.Current.AutomationId==Download+"frame_3.pushButton_download", "无法确认下载按钮。");
-        Require(ScreenToClient(target,ref point) && point.X>=0 && point.Y>=0, "无法定位下载按钮。");
-        IntPtr at=new IntPtr((point.Y<<16)|(point.X & 0xffff));
-        Require(PostMessage(target,0x0201,new IntPtr(1),at) && PostMessage(target,0x0202,IntPtr.Zero,at),
-            "无法操作下载按钮。请检查工具窗口。");
+            hit.Current.AutomationId==Download+"frame_3.pushButton_download", "无法确认下载按钮焦点。");
+        var h=proc.MainWindowHandle;
+        Require(PostMessage(h,0x0100,new IntPtr(32),new IntPtr(0x00390001)) &&
+                PostMessage(h,0x0101,new IntPtr(32),new IntPtr(unchecked((int)0xc0390001))),
+                "无法操作下载按钮。请检查工具窗口。");
     }
     public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
@@ -177,6 +169,7 @@ public sealed class Air6 {
         timeout.Restart();
         while(timeout.Elapsed.TotalSeconds<25) {
             Thread.Sleep(350);
+            if(timeout.ElapsedMilliseconds<1200) log("下载按钮 "+go.Current.IsEnabled+" 停止按钮 "+stop.Current.IsEnabled);
             if(!go.Current.IsEnabled && stop.Current.IsEnabled) {
                 log("已进入下载状态。请先接 USB 数据线，再接 Air6 电源。");
                 return;
