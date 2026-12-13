@@ -118,7 +118,7 @@ public sealed class Air6 {
         return ((ValuePattern)control.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
     }
     static bool Same(string a,string b) {return string.Equals(a.Replace('/','\\'),b,StringComparison.OrdinalIgnoreCase);}
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     static void Press(Process proc, AutomationElement go) {
         go.SetFocus();
@@ -126,10 +126,8 @@ public sealed class Air6 {
         var hit=AutomationElement.FocusedElement;
         Require(hit!=null && hit.Current.ProcessId==proc.Id && hit.Current.IsEnabled &&
             hit.Current.AutomationId==Download+"frame_3.pushButton_download", "无法确认下载按钮焦点。");
-        var h=proc.MainWindowHandle;
-        Require(PostMessage(h,0x0100,new IntPtr(32),new IntPtr(0x00390001)) &&
-                PostMessage(h,0x0101,new IntPtr(32),new IntPtr(unchecked((int)0xc0390001))),
-                "无法操作下载按钮。请检查工具窗口。");
+        Require(proc.MainWindowHandle==GetForegroundWindow(), "请保持刷机工具在前台。");
+        SendKeys.SendWait(" ");
     }
     public static void InitDpi() { SetProcessDPIAware(); }
     public void Arm(Process proc) {
@@ -167,7 +165,7 @@ public sealed class Air6 {
         log("已核对 XML、下载模式及 "+Plan.table.Length+" 项分区。正在启动下载…");
         Press(proc,go);
         timeout.Restart();
-        while(timeout.Elapsed.TotalSeconds<25) {
+        while(timeout.Elapsed.TotalSeconds<12) {
             Thread.Sleep(350);
             if(timeout.ElapsedMilliseconds<1200) log("下载按钮 "+go.Current.IsEnabled+" 停止按钮 "+stop.Current.IsEnabled);
             if(!go.Current.IsEnabled && stop.Current.IsEnabled) {

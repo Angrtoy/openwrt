@@ -25,5 +25,19 @@ try {
   Write-Host "SPFT log $($_.Name), bytes $($_.Length)"
   Get-Content $_.FullName -Tail 60 | Select-String -Pattern 'wait|state|operation|connect|download|stage|usb|ERROR|fail' | Select-Object -Last 10 | ForEach-Object {Write-Host $_.Line.Substring(0,[Math]::Min($_.Line.Length,190))}
  }
+ if($proc.Responding) {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  foreach ($v in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)){
+   if ($v.Current.ProcessId -eq $proc.Id) {
+    Write-Host "Window [$($v.Current.Name)]"
+    if($v.Current.NativeWindowHandle -ne $proc.MainWindowHandle.ToInt32()){
+     foreach ($e in $v.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+      if (!$e.Current.IsOffscreen) {Write-Host "$($e.Current.Name) enabled=$($e.Current.IsEnabled)"}
+     }
+    }
+   }
+  }
+ }
  if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 }
