@@ -1,12 +1,12 @@
 # Air6 Windows 线刷
 
-[下载 Air6-r4-SPFT-RC3.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc3/Air6-r4-SPFT-RC3.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc3) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49105016943)
+[下载 Air6-r4-SPFT-RC4.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc4) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
 
-RC3 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运行库和三套下载代理放入同一份 ZIP。电脑可以离线准备刷机文件，无需 Python、ADB 或手填校验值。
+RC4 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运行库和三套下载代理放入同一份 ZIP。电脑可以离线准备刷机文件，无需 Python、ADB 或手填校验值。
 
 ## 从解压到打开工具
 
-1. 将 ZIP **完整解压**到短英文路径，例如 `C:\Air6`，预留约 2 GB。在文件夹内双击 **Start.cmd**。
+1. 将 ZIP **完整解压**到短英文路径，例如 `C:\Air6`，建议预留 7 GB。在文件夹内双击 **Start.cmd**。
 2. 电脑尚未安装联发科 USB 驱动时按 **D**，按 Windows 向导完成安装。如提示重启，重启后再打开菜单。已装好驱动可以跳过这一步。
 3. 按下表选择**现有布局**，或把上次实际使用的 scatter XML 拖到 Start.cmd 上。菜单会自动准备镜像和下载代理，更新本次配置路径并打开 SP Flash Tool。拖放使用 Windows PowerShell，数字菜单仅使用 CMD。
 4. 确认工具显示 **Download Only**，核对目录和写入项。若未自动载入，请打开生成目录的 `download_agent\flash.xml`。例如选 1 后打开 `Air6-Factory\download_agent\flash.xml`。启动器不会自动写入设备。切换布局前请关闭上一次的工具窗口。
@@ -23,7 +23,13 @@ RC3 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运
 
 ## 写入范围
 
-**请先把备份保存到电脑。** 选项 1 至 4 会重装两套系统，包括原有备用系统。选项 5 只重装一套。系统设置、插件和系统内的备份都会被替换。保留 GPT、启动加载器、基带、校准及独立用户数据分区。不会改变活动槽或合并分区。
+**请先把备份保存到电脑。RC4 会清除系统设置、插件和整个 `user_data`（`/data`）。** 选项 1 至 4 写入 33 项，其中包括两套 boot 和 rootfs。选项 5 写入 31 项，只有一套 boot 和 rootfs，保留 air6_b_data 和 air6_b_meta。
+
+- 写入 misc（默认从 B 启动）、两组 md1img、md1dsp、MCF、connsys_gnss、spmfw、pi_img、dpm、medmcu、sspm、mcupm、LK、TEE、qraw 和对应容量的空白 ext4 数据卷。
+- 保留 GPT、preloader、nvcfg、nvdata、nvram、protect1/2、seccfg 等，不合并分区。不要使用其他设备的 NV 或校准备份。
+- B 启动使用原型机对应的 V86.P56 基带和 DSP，A 侧固件对应 V109.P23。两组基带及 DSP 均已按完整分区逐项比对 SHA-256。旧 AirOS 样包的 B 基带版本字符串也为 V86.P56，但内容不同。仅凭版本号或灯态无法确定故障原因。
+
+**针对旧包刷后 Wi-Fi 红灯、SIM 灯不亮的反馈**，RC4 将本机 Wi-Fi 校准加载提前，首次开机重试无线配置。若 user_data 无法挂载，会尝试临时内存卷，重启后该卷内容会丢失。必要的 NV 或 MCF 挂载失败时不会标记蜂窝存储就绪。通过有线在路由器终端运行 `air6-health` 可查看挂载、EEPROM、MD1、SIM、MLO 和 WAN 状态。旧包可将 ZIP 内的 `air6-health.sh` 复制到路由器 /tmp 后运行 `sh /tmp/air6-health.sh`。
 
 | 布局 | boot_a | rootfs_a | boot_b | rootfs_b |
 | --- | --- | --- | --- | --- |
@@ -35,7 +41,7 @@ boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系�
 
 ## 常见问题
 
-- **无法开机**　可直接准备文件。如果 GPT、启动加载器、基带或硬件已经损坏，此系统包无法修复这些故障。
+- **无法开机**　可直接准备文件。如果 GPT、preloader、NV、校准或硬件已经损坏，此系统包无法修复这些故障。
 - **工具提示缺少 DLL**　按 **R** 安装随包附带的 x86 VC++ 运行库。刷机程序本身是 32 位，即使在 64 位 Windows 上也需要 x86 版。
 - **菜单未能打开驱动安装程序**　可直接打开 `SPFlashTool\Driver.exe`。Windows 拒绝加载时，请记录错误码，不要关闭系统保护。
 - **找不到下载代理**　重新完整解压并按数字生成。DA_BR.bin 和 flash.xml 应当在同一个 download_agent 文件夹。随包代理对应项目名 fiberhome、softbank 和 evb6990_cpe_mt7990_emmc。项目匹配不能替代设备授权。
@@ -46,6 +52,6 @@ boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系�
 
 完整源码下运行 `python unpack_sp_flash.py`，Windows 也可双击根目录的构建批处理。Python 3.10+ 会把成品输出到 release_out。使用 POSIX 环境和 e2fsprogs、xmllint 可运行 `python3 scripts/build_air6_spft.py /tmp/air6` 从源码重建三个可写层。
 
-工具、驱动及依赖的二进制文件与项目 v26.12.06 的 Windows 发行包逐项比对。SPFlashToolV6.exe 与 Driver.exe 文件本身未附 Authenticode 嵌入式签名。组件来源见 [Components.txt](../tools/air6-spft/Components.txt)。RC3 的启动镜像、只读系统和三个可写层与 RC2 逐字节一致。
+工具、驱动及依赖的二进制文件与项目 v26.12.06 的 Windows 发行包逐项比对。SPFlashToolV6.exe 与 Driver.exe 文件本身未附 Authenticode 嵌入式签名。组件来源见 [Components.txt](../tools/air6-spft/Components.txt)。[固件摘要](../tools/air6-spft/firmware.json) 覆盖补齐后的 DSP 和三种容量的空白数据卷。运行 `python3 tests/test_air6_storage.py` 可模拟数据卷挂载失败、校准缺失与槽位冲突。
 
 Windows 自动测试覆盖五种手动选择与五次 XML 匹配，检查 DA 摘要、历史路径、镜像长度和写入列表。Windows 测试机实际启动了 SP Flash Tool V6.2124，确认主窗口、flash.dll 与 Qt 插件加载成功。实体 Windows 驱动安装、设备授权、实际 USB 下载及刷后冷启动仍需对应设备验收。
