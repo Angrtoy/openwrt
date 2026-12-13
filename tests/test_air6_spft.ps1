@@ -125,7 +125,8 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
         $proc.Refresh()
         if ($proc.HasExited) { throw "Tool exited early: $($proc.ExitCode)" }
         Write-Host "SPFT process running, title [$($proc.MainWindowTitle)]"
-        if ($proc.MainWindowTitle -notmatch 'MediaTek.*Flash Tool V6.*6\.2124') {
+        # V6.2124 may switch the main window to Chinese after reading its settings.
+        if ($proc.MainWindowTitle -notmatch 'MediaTek.*Flash Tool V6.*6\.2124|^\u667a\u80fd\u624b\u673a\u4e0b\u8f7d\u5de5\u5177V6$') {
             throw 'Unexpected SP Flash Tool window'
         }
         $after = @(Get-ToolWindows $proc)
