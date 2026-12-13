@@ -13,6 +13,12 @@
 
 </div>
 
+## Windows 自動書き込みテスト版
+
+[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+
+**Air6-Auto.exe** で現在の構成を選択して確認します。qraw と NV は保持され、user_data は消去されます。先にバックアップしてください。
+
 ## Windows · RC4 公開テスト
 
 [Windows 版をダウンロード](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [構成一覧](docs/air6-windows.md) · [Windows テスト](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)

@@ -13,6 +13,12 @@
 
 </div>
 
+## Windows automatic installer preview
+
+[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+
+Open **Air6-Auto.exe**, choose the current layout and confirm. Back up first. This version preserves qraw and NV and clears user_data.
+
 ## Windows · RC4 public test
 
 [Download the Windows ZIP](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [Layout guide](docs/air6-windows.md) · [Windows checks](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)

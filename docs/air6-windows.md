@@ -1,5 +1,20 @@
 # Air6 Windows 线刷
 
+## Windows 自动线刷助手
+
+[首次安装下载完整包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [已有 RC4 只下载启动器](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows 验证](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+
+**会清空系统设置和整个 user_data。** 请先备份并确认现有布局。自动版固定保留 qraw、原机 NV、protect1/2、raw1/2、GPT 和 preloader。双系统写 32 项，已合并单系统写 30 项。仍会更新基带、DSP、LK、TEE 等。原手动版 Start.cmd 的默认写入列表仍包括 qraw。
+
+1. 将完整包解压到短英文目录。已有 RC4 时，将启动器解压到原来的 files 和 SPFlashTool 两个目录旁边。关闭未在刷写的工具，断开 Air6 电源和 USB，拔掉其他待刷设备。
+2. 双击 **Air6-Auto.exe**。首次使用按需安装 USB 驱动，按设备当前分区布局选择。原厂未改布局选 **1 Factory**。未接入设备时不能自动核实布局。点“仅准备 / 备份”可进入工具手动回读。
+3. 点“自动刷机”。助手完成校验和工具载入后，在 SP Flash Tool 的 Warning 风险确认框点 **Continue** 继续，或点 **Cancel** 取消。工具显示下载按钮变灰、停止按钮可用后，再接目标 Air6 的 USB 数据线，最后通电。设备一旦连接即可开始写入。不要重复点击或在写入中断电。绿色成功提示出现后再拔 USB 并重启。
+4. 进度与成败以 SP Flash Tool 提示为准。若未进入等待状态，查看前台提示。若一直是 0 Bytes，检查数据线和驱动。不要格式化。
+
+Windows 测试涵盖程序启动、五种布局、损坏文件拦截和无设备时进入下载等待。驱动安装、设备授权、USB 实际写入和冷启动联网仍需实机验收。此启动器未附数字签名。
+
+## 手动版 RC4
+
 [下载 Air6-r4-SPFT-RC4.zip](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [发布记录](https://github.com/Angrtoy/openwrt/releases/tag/v26.12.07-r4-spft-rc4) · [Windows 测试](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
 
 RC4 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运行库和三套下载代理放入同一份 ZIP。电脑可以离线准备刷机文件，无需 Python、ADB 或手填校验值。

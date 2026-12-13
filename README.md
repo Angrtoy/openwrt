@@ -13,6 +13,12 @@
 
 </div>
 
+## 自动线刷测试版
+
+[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+
+运行 **Air6-Auto.exe**，按当前布局选择并确认。自动版保留 qraw 和 NV，清空 user_data。首次写入前请备份。
+
 ## Windows 一体刷机包 · 公开测试 RC4
 
 [下载 Windows 刷机包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [分区选择和安装说明](docs/air6-windows.md) · [Windows 测试记录](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
