@@ -18,7 +18,7 @@ ROM_SHA = '6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6'
 LAYOUT_SHA = '46adde541dca214637f322ff86b8755b45b22638016c771855859e84b2001a21'
 ROM_SIZE = 84 << 20
 SIZE = 512 << 20
-NAME = 'Air6-r4-SPFT-RC2'
+NAME = 'Air6-r4-SPFT-RC3'
 EPOCH = 1797120000
 
 
@@ -223,6 +223,43 @@ LAYERS = {
 }
 
 
+# The matching project ID comes from each donor flash.xml. Only use the
+# vendor agent; never import configurations, logs or other device images.
+RUNTIME = ASSETS/'runtime'
+TOOL = 'SPFlashTool-V6.2124.zip'
+TOOL_SHA = 'a63e9be6fb7263a67733f30f965b7a2a679792e49230be639a7ee36db88ac4da'
+AGENTS = {
+    'fiberhome': '5ad390fee9b0ecc9a25b71103cbdc1ef4d9e37ac083f880afc6cd9f44d7ff551',
+    'softbank': '6a8457da65db561747476bb707eef4e5a42bafb4d8317c42508aca830b407c2b',
+    'evb6990_cpe_mt7990_emmc': '7e1c23b4e5eb8cb91393ab9da2c891df84434078cccff4258f54d2c5b9a60ed8',
+}
+
+
+def windows_tools(package):
+    check(digest(RUNTIME/TOOL) == TOOL_SHA, 'Wrong SP Flash Tool archive')
+    destination = package/'SPFlashTool'
+    with zipfile.ZipFile(RUNTIME/TOOL) as tools:
+        for entry in tools.infolist():
+            if entry.is_dir() or not entry.filename.lower().endswith(('.dll', '.exe')):
+                continue
+            path = destination/entry.filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(tools.read(entry))
+        # Preserve the tool's connection and integrity settings. Do not offer
+        # the two repartitioning modes in this AP-only installer.
+        options = tools.read('option.ini').decode('ascii').splitlines()
+        settings = dict(Format_All_Download='false', Firmware_Upgrade='false',
+                        Download_Only='true', RiskReminder='true', Update='false')
+        for i, line in enumerate(options):
+            key = line.partition('=')[0]
+            if key in settings:
+                options[i] = key+'='+settings[key]
+        (destination/'option.ini').write_bytes(('\r\n'.join(options)+'\r\n').encode('ascii'))
+    for project, sha in AGENTS.items():
+        check(digest(RUNTIME/(project+'.bin')) == sha, project)
+    shutil.copyfile(ASSETS/'Components.txt', package/'Components.txt')
+
+
 def payload(tmp, data, cached):
     with (tmp/'base.gz').open('wb') as f:
         for i in range(3):
@@ -250,6 +287,7 @@ def payload(tmp, data, cached):
     for edition in EDITIONS:
         directory = data/edition
         directory.mkdir()
+        shutil.copyfile(RUNTIME/(EDITIONS[edition][0]+'.bin'), directory/'DA_BR.bin')
         (directory/'scatter.in').write_bytes(scatter(edition))
         (directory/'flash.in').write_bytes(flash(edition))
         if not cached:
@@ -265,6 +303,7 @@ def build(out, cached=False):
         data = package/'files'
         data.mkdir(parents=True)
         payload(tmp, data, cached)
+        windows_tools(package)
         for name in ('Start.cmd', 'Match.ps1', 'README.txt'):
             text = (ASSETS/name).read_text(encoding='utf-8')
             (package/name).write_bytes(text.replace('\n','\r\n').encode('utf-8-sig' if name.endswith('.txt') else 'ascii'))

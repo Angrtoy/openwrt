@@ -10,3 +10,5 @@ tools/air6-spft/*.xz binary
 tools/spft/flash.xsd text eol=lf
 images/rootfs.img.gz.part.* binary
 images/boot_*.img.gz binary
+tools/air6-spft/runtime/*.bin binary
+tools/air6-spft/runtime/*.zip binary

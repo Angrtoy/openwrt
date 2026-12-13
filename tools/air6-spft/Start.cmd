@@ -29,17 +29,30 @@ echo    2   39Wrt     512 MiB   39wrt_info    dual
 echo    3   OpenWrt   128 MiB   user_data 128 MiB
 echo    4   AirOS     128 MiB   user_data  32 MiB
 echo    5   Single    512 MiB   air6_b_data
+echo    D   Install MediaTek USB driver (first use)
+echo    R   Install Visual C++ runtime for SP Flash Tool
 echo    Q   Quit
 echo.
-choice /c 12345Q /n /m "Select [1-5/Q] "
-if errorlevel 7 goto fail
-if errorlevel 6 exit /b 0
+choice /c 12345DRQ /n /m "Select [1-5/D/R/Q] "
+if errorlevel 9 goto fail
+if errorlevel 8 goto quit
+if errorlevel 7 goto runtime
+if errorlevel 6 goto driver
 if errorlevel 5 goto single
 if errorlevel 4 goto airos
 if errorlevel 3 goto openwrt
 if errorlevel 2 goto wrt
 if errorlevel 1 goto factory
 goto fail
+
+:driver
+start "" /wait "%CD%\SPFlashTool\Driver.exe"
+if errorlevel 1 echo Check the driver setup result before using USB.
+goto menu
+
+:runtime
+start "" /wait "%CD%\SPFlashTool\VC_redist.x86.exe"
+goto menu
 
 :factory
 set "model=Factory"
@@ -74,18 +87,36 @@ copy /y /b "files\boot_a.img" "%out%\boot_a.img" >nul || goto fail
 copy /y /b "files\boot_b.img" "%out%\boot_b.img" >nul || goto fail
 copy /y /b "files\%model%\scatter.in" "%out%\MT6990_openwrt_scatter.xml" >nul || goto fail
 copy /y /b "files\flash.xsd" "%out%\download_agent\flash.xsd" >nul || goto fail
-if exist "DA_BR.bin" copy /y /b "DA_BR.bin" "%out%\download_agent\DA_BR.bin" >nul || goto fail
+copy /y /b "files\%model%\DA_BR.bin" "%out%\download_agent\DA_BR.bin" >nul || goto fail
 copy /y /b "files\%model%\flash.in" "%out%\download_agent\flash.xml" >nul || goto fail
+set "xmlDir=%CD%\%out%\download_agent"
+setlocal EnableDelayedExpansion
+set "xmlDir=!xmlDir:\=/!"
+(
+  echo [RecentOpenFile]
+  echo flashxmlHistory=!xmlDir!/flash.xml
+  echo lastFlashXMLDir=!xmlDir!
+) > "SPFlashTool\history.ini"
+endlocal
+if not exist "SPFlashTool\history.ini" goto fail
 echo.
-if not exist "%out%\download_agent\DA_BR.bin" echo Add the matching authorized DA_BR.bin to %out%\download_agent\
-echo Open %out%\download_agent\flash.xml in SP Flash Tool V6.
-echo Download Only. Flashing will replace your system settings.
-if not defined AIR6_CI pause
+echo Selected %model%. Use Download Only. Flashing replaces system settings.
+echo If prompted, open %out%\download_agent\flash.xml
+echo This launcher never starts the device write.
+if defined AIR6_CI goto quit
+pushd "SPFlashTool" || goto fail
+start "" "%CD%\SPFlashToolV6.exe"
+if errorlevel 1 goto launch_failed
+popd
+:quit
 popd
 exit /b 0
 
+:launch_failed
+popd
+echo Run Start.cmd again and press R to install the bundled runtime.
 :fail
-echo Cannot prepare files. Check extraction, free space and layout. See README.txt.
+echo Cannot prepare or launch. Check extraction, free space and layout. See README.txt.
 if not defined AIR6_CI pause
 popd
 exit /b 1
