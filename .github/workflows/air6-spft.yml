@@ -2,7 +2,7 @@ name: Air6 Windows package
 on:
   workflow_dispatch:
   push:
-    branches: [codex/air6-spft-rc4-validation]
+    branches: [codex/air6-rc4-xml]
 permissions:
   contents: read
 jobs:

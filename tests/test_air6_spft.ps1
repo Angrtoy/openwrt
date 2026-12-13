@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $env:AIR6_CI = '1'
-$root = Join-Path $env:RUNNER_TEMP 'Air6 RC4'
+$root = Join-Path $env:RUNNER_TEMP 'Air6-r4-SPFT-RC4 (1)'
 Expand-Archive -LiteralPath $Zip -DestinationPath $root
 $dir = Join-Path $root 'Air6-r4-SPFT-RC4'
 $tool = Join-Path $dir 'SPFlashTool'
@@ -29,7 +29,10 @@ function Check-Selection($OutputDir, $Project) {
     $history = Get-Content "$tool\history.ini"
     $forward = $da.Replace('\','/')
     if ($history -notcontains "flashxmlHistory=$forward/flash.xml" -or
-        $history -notcontains "lastFlashXMLDir=$forward") { throw "Stale XML path $history" }
+        $history -notcontains "lastFlashXMLDir=$forward/flash.xml") { throw "Stale XML path $history" }
+    foreach ($line in ($history | Where-Object { $_ -match '^(flashxmlHistory|lastFlashXMLDir)=' })) {
+        if (!(Test-Path -LiteralPath ($line -split '=',2)[1] -PathType Leaf)) { throw "Not a file: $line" }
+    }
     [xml]$cfg = Get-Content -Raw "$da\flash.xml"
     if ($cfg.'flash-mode'.project -cne $Project -or $cfg.'flash-mode'.dagent -cne 'DA_BR.bin') {
         throw 'Wrong project or DA filename'
@@ -88,6 +91,34 @@ for ($i=0; $i -lt $cases.Count; $i++) {
 
 # Only on a fresh hosted Windows VM. Never run the driver installer or start a download.
 if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    # Reproduce the original Factory case inside a directory with a duplicate-download suffix.
+    & "$dir\Start.cmd" 1
+    if ($LASTEXITCODE -ne 0) { throw 'Factory setup failed' }
+    Check-Selection "$dir\Air6-Factory" 'fiberhome'
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
+    function Get-ToolWindows($ToolProcess) {
+        $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+        $windows = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($window in $windows) {
+            if ($window.Current.ProcessId -eq $ToolProcess.Id) {
+                Write-Host "SPFT window [$($window.Current.Name)] enabled=$($window.Current.IsEnabled)"
+                $window.Current.Name
+            }
+        }
+    }
+    $history = Get-Content "$tool\history.ini"
+    try {
+        $history -replace '^(lastFlashXMLDir=.*)/flash.xml$', '$1' | Set-Content -Encoding ASCII "$tool\history.ini"
+        $old = Start-Process -FilePath "$tool\SPFlashToolV6.exe" -WorkingDirectory $tool -PassThru
+        Start-Sleep -Seconds 8
+        $before = @(Get-ToolWindows $old)
+        Write-Host "Before fix: $before"
+    } finally {
+        if ($old -and !$old.HasExited) { Stop-Process -Id $old.Id -Force; $old.WaitForExit() }
+        $history | Set-Content -Encoding ASCII "$tool\history.ini"
+    }
     $proc = Start-Process -FilePath "$tool\SPFlashToolV6.exe" -WorkingDirectory $tool -PassThru
     try {
         Start-Sleep -Seconds 10
@@ -97,6 +128,13 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
         if ($proc.MainWindowTitle -notmatch 'MediaTek.*Flash Tool V6.*6\.2124') {
             throw 'Unexpected SP Flash Tool window'
         }
+        $after = @(Get-ToolWindows $proc)
+        if (!$after.Count -or ($after -match 'Open Flash XML|Warning|Error')) {
+            throw "Unexpected SPFT dialogs: $after"
+        }
+        $main = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+        if (!$main.Current.IsEnabled) { throw 'SPFT main window blocked by a modal dialog' }
+        Write-Host 'PASS Factory XML startup with no blocking dialog'
         # Enumerate 32-bit program libraries from the 32-bit PowerShell host.
         $x86 = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
         $readModules = '(Get-Process -Id ' + $proc.Id + ').Modules | ForEach-Object { $_.ModuleName }'

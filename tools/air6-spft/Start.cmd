@@ -97,14 +97,17 @@ copy /y /b "files\%model%\scatter.in" "%out%\MT6990_openwrt_scatter.xml" >nul ||
 copy /y /b "files\flash.xsd" "%out%\download_agent\flash.xsd" >nul || goto fail
 copy /y /b "files\%model%\DA_BR.bin" "%out%\download_agent\DA_BR.bin" >nul || goto fail
 copy /y /b "files\%model%\flash.in" "%out%\download_agent\flash.xml" >nul || goto fail
-set "xmlDir=%CD%\%out%\download_agent"
+set "xmlFile=%CD%\%out%\download_agent\flash.xml"
+if not exist "%xmlFile%" goto fail
+for %%I in ("%xmlFile%") do if %%~zI LEQ 0 goto fail
+rem V6.2124 can open the lastFlashXMLDir value as a document on startup.
 setlocal EnableDelayedExpansion
-set "xmlDir=!xmlDir:\=/!"
+set "xmlFile=!xmlFile:\=/!"
 (
   echo [RecentOpenFile]
-  echo flashxmlHistory=!xmlDir!/flash.xml
-  echo lastFlashXMLDir=!xmlDir!
-) > "SPFlashTool\history.ini"
+  echo flashxmlHistory=!xmlFile!
+  echo lastFlashXMLDir=!xmlFile!
+) > "SPFlashTool\history.ini" || goto fail
 endlocal
 if not exist "SPFlashTool\history.ini" goto fail
 echo.
