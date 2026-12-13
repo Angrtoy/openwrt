@@ -87,7 +87,14 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
         $proc.Refresh()
         if ($proc.HasExited) { throw "Tool exited early: $($proc.ExitCode)" }
         Write-Host "SPFT process running, title [$($proc.MainWindowTitle)]"
-        $loaded = @($proc.Modules | ForEach-Object { $_.ModuleName })
+        if ($proc.MainWindowTitle -notmatch 'MediaTek.*Flash Tool V6.*6\.2124') {
+            throw 'Unexpected SP Flash Tool window'
+        }
+        # Enumerate 32-bit program libraries from the 32-bit PowerShell host.
+        $x86 = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+        $readModules = '(Get-Process -Id ' + $proc.Id + ').Modules | ForEach-Object { $_.ModuleName }'
+        $loaded = @(& $x86 -NoProfile -NonInteractive -Command $readModules)
+        Write-Host "Loaded program libraries: $($loaded -match '^(flash|imageChecker|Qt5.*|qwindows)\.dll$')"
         foreach ($name in 'flash.dll','Qt5Core.dll','qwindows.dll') {
             if ($loaded -notcontains $name) { throw "Tool did not load $name" }
         }
