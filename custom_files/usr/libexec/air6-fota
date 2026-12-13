@@ -7,8 +7,8 @@ mkdir -p "$root"
 [ ! -L "$root" ] && [ -O "$root" ] || exit 1
 cd "$root"
 state() {
- printf '{"phase":"%s","time":%s}\n' "$1" "$(date +%s)" > "state.$$"
- mv "state.$$" state
+ printf '{"phase":"%s","time":%s}\n' "$1" "$(date +%s)" > "$root/state.$$"
+ mv "$root/state.$$" "$root/state"
 }
 fail() { state "$1"; exit 1; }
 case "${1:-}" in
@@ -23,7 +23,7 @@ case "${1:-}" in
  *) exit 1;;
 esac
 tmp=$(mktemp -d "$root/run.XXXXXX")
-trap 'rc=$?; rm -rf "$tmp"; if [ "$rc" -ne 0 ] && grep -Eq "\"(checking|downloading|installing)\"" state; then state failed; fi' EXIT
+trap 'rc=$?; rm -rf "$tmp"; if [ "$rc" -ne 0 ] && grep -Eq "\"(checking|downloading|installing)\"" "$root/state"; then state failed; fi' EXIT
 cd "$tmp"
 ver=/etc/air6-ota-version.json
 . /usr/lib/air6-ota-state
@@ -38,13 +38,10 @@ fetch() {
  curl -qfsS --proto '=https,http' --connect-timeout 4 --max-time "$3" --max-filesize "$4" -o "$2" "$1"
 }
 mirrors='https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/air6 https://cdn.jsdelivr.net/gh/Angrtoy/openwrt@main/ota/air6'
-if [ -s /etc/air6-update-mirror ]; then
- mirrors="$mirrors $(cat /etc/air6-update-mirror)"
-fi
 error=offline
 found=
 for url in $mirrors; do
- fetch "$url/catalog.txt" catalog 7 16384 || continue
+ fetch "$url/catalog.txt?format=1" catalog 7 16384 || continue
  head -n 1 catalog >index.json
  tail -n +2 catalog >index.sig
  usign -V -q -p /etc/air6-update.pub -m index.json -x index.sig || { error=signature; continue; }
@@ -74,7 +71,7 @@ if [ "$2" = check ]; then state available; exit 0; fi
 state downloading
 [ "$(df -k /overlay | awk 'END{print $4}')" -ge 32768 ] || fail space
 size=$(jsonfilter -i clean -e '@.bytes')
-fetch "$found/$build.tgz" package 90 "$size" || fail offline
+fetch "$found/$build.tgz?sha=$sha" package 90 "$size" || fail offline
 [ "$(wc -c <package)" -eq "$size" ] && [ "$(sha256sum package | cut -d' ' -f1)" = "$sha" ] || fail signature
 tar -tzf package >names
 awk '/^\// || /(^|\/)\.\.?($|\/)/ || !/^(files|SHA256SUMS|guards|payload\/[A-Za-z0-9._\/-]+)$/ || seen[$0]++ {exit 1}' names || fail incompatible
