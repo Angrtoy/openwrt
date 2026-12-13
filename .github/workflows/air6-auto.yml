@@ -1,0 +1,36 @@
+name: Air6 Auto for Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/air6-auto-validation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            tests
+            tools/air6-spft
+            tools/spft
+      - name: Build RC4 launcher and standalone ZIP
+        shell: powershell
+        run: |
+          curl.exe -fsSL --retry 2 https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip -o rc4.zip
+          if ($LASTEXITCODE) { throw 'Missing RC4 release' }
+          python scripts/build_air6_auto.py rc4.zip out
+      - name: Validate bundles and wait for USB on a VM without a device
+        shell: powershell
+        run: ./tests/test_air6_auto.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Air6-RC4-Auto
+          path: out/*.zip
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error

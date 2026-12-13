@@ -1,0 +1,23 @@
+Air6 RC4 自动线刷助手 · Windows 测试版
+
+完整包使用
+将 Air6-RC4-Auto-Full.zip 完整解压至短英文路径，例如 C:\Air6。建议预留 7 GB。
+已有 RC4 完整包时，只需将 Air6-RC4-Auto-Launcher.zip 解压到原目录，确保 Air6-Auto.exe 与 files 和 SPFlashTool 两个文件夹同级。无需替换原 Start.cmd。
+
+1. 关闭未在刷写的 SP Flash Tool。先断开 Air6 电源、USB 和其他联发科待刷设备。双击 Air6-Auto.exe。
+2. 缺驱动时点“安装 USB 驱动”并按 Windows 提示操作。工具缺运行库时才安装 VC++ x86。收到系统阻止提示请核实原因，不要关闭系统防护。
+3. 选择设备当前的分区布局。程序无法从未接入的设备读取 GPT。原厂未改布局选 1。首次刷机建议点“仅准备 / 备份”，在刷机工具的回读页读取分区表并回读保存本机 nvcfg、nvdata、nvram、qraw、raw1、raw2，确认文件非空。完成后退出刷机工具并断开电源和 USB。
+4. 点“自动刷机”，确认布局、备份和数据清除提示。请勿手动操作弹出的工具窗口。助手生成文件并校验，自动加载 XML 和 DA，核对写入列表后只点一次“下载”。
+5. 等刷机工具的“下载”变灰、“停止”亮起，再将 Air6 背部的 USB-A 数据口直连电脑，最后接上设备电源。接入后可能立即开始写入。进度以 SP Flash Tool 为准。保持供电、USB 连接，不要让电脑休眠。等待绿色成功提示后断开 USB 并重新上电。首次启动后用网线访问 http://192.168.1.1/。
+6. 若一直为 0 Bytes 且设备信息为空，先查看 Windows 设备管理器在上电时的变化。未确认状态时不要重复启动或强制关闭，切勿格式化。工具报错时记录错误码。
+
+布局
+1  Factory   原厂 512 MiB 双系统，含 fh_data
+2  39Wrt     512 MiB 双系统，含 39wrt_info
+3  OpenWrt   128 MiB 双系统，user_data 128 MiB
+4  AirOS     128 MiB 双系统，user_data 32 MiB
+5  Single    已合并 512 MiB 单系统，有 air6_b_data 和 air6_b_meta
+
+注意
+本版本重装 boot、系统、基带、DSP、MCF、LK 等并清空 user_data。保留 GPT、preloader、NV、protect1/2、raw1/2 和 qraw。双系统写 32 项，单系统写 30 项。原 RC4 手动 Start.cmd 不受此助手影响，仍默认包含 qraw。
+只处理当前选择的布局，不合并分区。选错可能导致设备无法启动。驱动、设备授权、实体 USB 下载和刷后联网仍需实机验证。助手没有嵌入式数字签名。
