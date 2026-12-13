@@ -4,6 +4,10 @@
 
 RC4 已将 SP Flash Tool V6.2124、MediaTek Windows USB 驱动、微软 VC++ 运行库和三套下载代理放入同一份 ZIP。电脑可以离线准备刷机文件，无需 Python、ADB 或手填校验值。
 
+**Windows 启动脚本补丁**　如出现 `download_agent is not a regular file`，点“确定”，在 Download-XML 一栏点“选择”，进入所选布局的 `download_agent` 文件夹，双击 **flash.xml**。原厂布局示例为 `Air6-Factory\download_agent\flash.xml`。看到正确的分区与文件列表后，本次无需重启工具。也可下载 [RC4 启动补丁](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Start-Fix.zip)，在工具未刷写且已关闭时解压，将 Start.cmd 替换到原 RC4 目录，与 files、SPFlashTool 两个文件夹同级。补丁只修改路径处理，不改固件或勾选项。
+
+**原厂机备份提示**　RC4 默认写入 qraw 并清空 user_data。首次线刷前，先在回读页保存本机 nvcfg、nvdata、nvram、qraw、raw1、raw2 并确认备份成功。保留原机 qraw 时，请在下载前取消勾选 qraw。仍用 Download Only，勿格式化。
+
 ## 从解压到打开工具
 
 1. 将 ZIP **完整解压**到短英文路径，例如 `C:\Air6`，建议预留 7 GB。在文件夹内双击 **Start.cmd**。
@@ -55,3 +59,5 @@ boot 镜像均为 32 MiB。两个启动镜像分别指向 p26 和 p39。双系�
 工具、驱动及依赖的二进制文件与项目 v26.12.06 的 Windows 发行包逐项比对。SPFlashToolV6.exe 与 Driver.exe 文件本身未附 Authenticode 嵌入式签名。组件来源见 [Components.txt](../tools/air6-spft/Components.txt)。[固件摘要](../tools/air6-spft/firmware.json) 覆盖补齐后的 DSP 和三种容量的空白数据卷。运行 `python3 tests/test_air6_storage.py` 可模拟数据卷挂载失败、校准缺失与槽位冲突。
 
 Windows 自动测试覆盖五种手动选择与五次 XML 匹配，检查 DA 摘要、历史路径、镜像长度和写入列表。Windows 测试机实际启动了 SP Flash Tool V6.2124，确认主窗口、flash.dll 与 Qt 插件加载成功。实体 Windows 驱动安装、设备授权、实际 USB 下载及刷后冷启动仍需对应设备验收。
+
+[启动补丁 Windows 复测](https://github.com/Angrtoy/openwrt/actions/runs/49123286668) 使用含空格及括号的解压目录，在 Factory 布局检查主窗口是否被 XML 错误对话框阻塞。
