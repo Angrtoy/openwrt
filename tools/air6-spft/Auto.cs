@@ -1,5 +1,5 @@
 // Air6 RC4. All writes are performed by the unmodified vendor program.
-// No raw USB protocol, no coordinate clicks and no unattended retry of a download.
+// No raw USB protocol, fixed screen positions, or unattended download retries.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -160,9 +160,11 @@ public sealed class Air6 {
                 var grid=(GridPattern)view.GetCurrentPattern(GridPattern.Pattern);
                 Require(grid.Current.RowCount==Plan.table.Length,"工具中的分区数量不匹配  "+grid.Current.RowCount);
                 for(int i=0;i<Plan.table.Length;i++) {
-                    Require(grid.GetItem(i,1).Current.Name==Plan.table[i][0],"分区顺序不同  "+Plan.table[i][0]);
+                    var row=Plan.table[i];
+                    Require(grid.GetItem(i,1).Current.Name==row[0],"分区顺序不同  "+row[0]);
+                    Require(Same(grid.GetItem(i,3).Current.Name,Path.Combine(Output,row[1])),"文件路径不同  "+row[1]);
                 }
-                Require(Same(grid.GetItem(0,3).Current.Name,Path.Combine(Output,"misc.img")),"固件路径不匹配。");
+
                 go=Find(root,Download+"frame_3.pushButton_download");
                 stop=Find(root,Download+"frame_3.pushButton_stop");
                 Require(go.Current.IsEnabled && !stop.Current.IsEnabled,"请不要手动操作下载按钮。");
@@ -227,7 +229,10 @@ internal sealed class Launcher : Form {
                     kit.Arm(proc);
                     Log("请看刷机工具进度。出现成功提示前请勿断电或拔线。");
                 } else Log("已打开工具，未点击下载。可切到“回读”备份本机分区。");
-            } catch(Exception ex) {Log(ex.GetBaseException().Message);}
+            } catch(Exception ex) {
+                Log(ex.GetBaseException().Message);
+                Log("请查看工具状态。如已传输请勿断开设备或重复点击。");
+            }
             finally { BeginInvoke(new Action(()=>{busy=false; buttons.Enabled=layout.Enabled=true;})); }
         });
         thread.SetApartmentState(ApartmentState.MTA);

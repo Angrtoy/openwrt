@@ -97,7 +97,7 @@ def bundle(zip_path, out):
             with ZipFile(path,'w',compression=ZIP_DEFLATED) as dest:
                 prefix = LABEL+'/' if kind=='Full' else ''
                 dest.write(out/EXE,prefix+EXE)
-                dest.writestr(prefix+'Auto-README.txt',(ASSETS/'Auto.txt').read_text().replace('\n','\r\n').encode('utf-8-sig'))
+                dest.writestr(prefix+'Auto-README.txt',(ASSETS/'Auto.txt').read_text(encoding='utf-8').replace('\n','\r\n').encode('utf-8-sig'))
                 if kind=='Full':
                     for key in src.namelist():
                         rel=key[len(ORIGINAL):]

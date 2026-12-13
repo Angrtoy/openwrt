@@ -10,6 +10,8 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Get-CimInstance Win32_PnPEn
 [void][Reflection.Assembly]::LoadFrom("$dir\Air6-Auto.exe")
 $a=New-Object Air6($dir,[Action[string]]{param($s) Write-Host $s})
 $a.Prepare('Factory')
+$opt=Join-Path $a.Tool 'option.ini'
+(Get-Content $opt) -replace 'EnableTrace=false','EnableTrace=true' | Set-Content -Encoding ASCII $opt
 $proc=$a.Open()
 try {
  Start-Sleep 5
@@ -19,5 +21,9 @@ try {
  $proc.Refresh()
  Write-Host "Title [$($proc.MainWindowTitle)]"
  Write-Host "Responding $($proc.Responding)"
+ Get-ChildItem -Recurse 'C:\ProgramData\SP_FT_V6_Logs' -ErrorAction SilentlyContinue | Where-Object { !$_.PSIsContainer -and $_.Extension -in '.log','.txt' } | ForEach-Object {
+  Write-Host "SPFT log $($_.Name), bytes $($_.Length)"
+  Get-Content $_.FullName -Tail 60 | Select-String -Pattern 'wait|state|operation|connect|download|stage|usb|ERROR|fail' | Select-Object -Last 10 | ForEach-Object {Write-Host $_.Line.Substring(0,[Math]::Min($_.Line.Length,190))}
+ }
  if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 }
