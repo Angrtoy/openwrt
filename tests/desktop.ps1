@@ -25,35 +25,43 @@ try {
   Write-Host "SPFT log $($_.Name), bytes $($_.Length)"
   Get-Content $_.FullName -Tail 60 | Select-String -Pattern 'wait|state|operation|connect|download|stage|usb|ERROR|fail' | Select-Object -Last 10 | ForEach-Object {Write-Host $_.Line.Substring(0,[Math]::Min($_.Line.Length,190))}
  }
- if($proc.Responding) {
-  Add-Type -AssemblyName System.Drawing
-  Add-Type -TypeDefinition @'
+ Add-Type -AssemblyName System.Drawing
+ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public class UiTest {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
+    public delegate bool WindowCB(IntPtr w,IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCB c,IntPtr n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w,out int process);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("user32.dll")] static extern int GetWindowText(IntPtr w,StringBuilder text,int n);
+    public static IntPtr[] List(int wanted){
+        var windows=new System.Collections.Generic.List<IntPtr>();
+        EnumWindows(delegate(IntPtr w,IntPtr p) {
+            int proc;GetWindowThreadProcessId(w,out proc);
+            if(proc==wanted && IsWindowVisible(w)){
+               StringBuilder s=new StringBuilder(300);GetWindowText(w,s,300);
+               Console.WriteLine("spft hwnd="+w+" enabled="+IsWindowEnabled(w)+" title="+s.ToString());
+               windows.Add(w);
+            }return true;
+        },IntPtr.Zero);
+        return windows.ToArray();
+    }
 }
 '@
+ $n=0
+ foreach($hw in [UiTest]::List($proc.Id)){
+  $n++
   $image=New-Object Drawing.Bitmap 1200,850
   $g=[Drawing.Graphics]::FromImage($image)
   $dc=$g.GetHdc()
-  try { [UiTest]::PrintWindow($proc.MainWindowHandle,$dc,2) } finally {$g.ReleaseHdc($dc)}
-  $image.Save("$PWD\spft.png",[Drawing.Imaging.ImageFormat]::Png)
+  try { [UiTest]::PrintWindow($hw,$dc,2) } finally {$g.ReleaseHdc($dc)}
+  $image.Save("$PWD\spft$n.png",[Drawing.Imaging.ImageFormat]::Png)
   $g.Dispose()
   $image.Dispose()
-
-  Add-Type -AssemblyName UIAutomationClient
-  Add-Type -AssemblyName UIAutomationTypes
-  foreach ($v in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)){
-   if ($v.Current.ProcessId -eq $proc.Id) {
-    Write-Host "Window [$($v.Current.Name)]"
-    if($v.Current.NativeWindowHandle -ne $proc.MainWindowHandle.ToInt32()){
-     foreach ($e in $v.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-      if (!$e.Current.IsOffscreen) {Write-Host "$($e.Current.Name) enabled=$($e.Current.IsEnabled)"}
-     }
-    }
-   }
-  }
  }
  if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 }
