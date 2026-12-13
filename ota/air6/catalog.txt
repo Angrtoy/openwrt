@@ -1,0 +1,3 @@
+{"version":"26.12.07-r2","buildCode":2026121302,"releasedAt":"2026-12-13","kernel":"6.18.65","profile":"air6-512-v1","format":"file-delta-1","fromBuild":2026121301,"sha256":"731f89b4eb687acf7301088dd10c1554c6a303ca626636e675503e8b2ddd6ef0","bytes":15269,"notes":{"zh":"新增签名差分更新。精简系统信息与 AT 控制台，保留当前网络设置。","en":"Signed file updates and simplified system and AT console pages. Network settings are preserved.","ja":"署名付き差分更新に対応。システム情報と AT コンソールを整理し、ネットワーク設定を保持します。"}}
+untrusted comment: Air6 local network updates
+RWSkXC9HT4KChQNtmtTzCKoyze1a8wluYhmCHkqBV+QzkGpnNsnjOA6d+IVtsbtIsp7cmD+TyL758NEwvQ14GK+OeaE2upjpXQU=

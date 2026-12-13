@@ -1,0 +1,5 @@
+#!/bin/sh
+case "${1:-status}" in
+ status) exec /usr/libexec/air6-ota-update status ;;
+ *) echo 'A-slot updates are disabled for Single B.' >&2; exit 1 ;;
+esac

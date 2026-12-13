@@ -31,6 +31,7 @@ function invoke(method,args) {
   const service=create(c,{
    board:()=>json(readfile('/etc/board.json') || '{}'),
    hostapd_status:()=>bus?bus.call('hostapd','status',{}):null,
+   read_channels:(phy)=>match(phy || '',/^phy[0-9]+$/) ? read('iw phy '+phy+' channels') : '',
    read_iw:(ifname)=>{
     const name=ifname=='air6-5g'?'air6-5g':'air6-mld';
     return {info:read('iw dev '+name+' info'),stations:read('iw dev '+name+' station dump'),

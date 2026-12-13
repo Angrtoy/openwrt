@@ -1,0 +1,30 @@
+#!/bin/sh
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'softbank,air6' ] || exit 0
+
+. /lib/functions.sh
+
+lan1_configured() {
+	local sysfs
+	config_get sysfs "$1" sysfs
+	[ "$sysfs" != 'lan1_green' ] || configured=1
+}
+
+config_load system || exit 1
+configured=0
+config_foreach lan1_configured led
+[ "$configured" = 0 ] || exit 0
+
+section=system.air6_lan1_green
+if uci -q get "$section" >/dev/null; then
+	# The owner may have reused the section name for a different setting.
+	exit 0
+fi
+
+uci -q batch <<'UCI'
+set system.air6_lan1_green=led
+set system.air6_lan1_green.name='LAN 1 link'
+set system.air6_lan1_green.sysfs='lan1_green'
+set system.air6_lan1_green.trigger='netdev'
+set system.air6_lan1_green.dev='lan1'
+set system.air6_lan1_green.mode='link'
+UCI

@@ -1,0 +1,89 @@
+#!/bin/sh
+# One owner for removable SIM changes. Do not record subscriber IDs or PINs.
+set -u
+umask 077
+boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+ready=/var/run/air6-replay.ready
+state=/var/run/air6-sim.state
+pending=/var/run/air6-sim.pending
+last=unknown
+count=0
+retry=0
+ticks=0
+publish() {
+ [ "$(cat "$state" 2>/dev/null)" != "$1" ] || return 0
+ printf '%s\n' "$1" > "$state.new" && mv "$state.new" "$state"
+ logger -t air6-sim "SIM state: $1"
+}
+available() {
+ [ "$(uci -q get network.wan.disabled)" != 1 ] &&
+ [ "$(uci -q get network.wan.proto)" = ql_datacall ] &&
+ [ -f /tmp/air6-storage.ready ] &&
+ [ "$(cat /var/run/air6-replay.completed 2>/dev/null)" = "$boot" ] &&
+ [ ! -d /tmp/air6-nr-worker.lock ] && [ ! -d /tmp/air6-b3-apply.lock ] &&
+ [ ! -d /tmp/air6-cell-policy.lock ] &&
+ grep -q 'md1:4' /sys/kernel/ccci/boot
+}
+sample() {
+ local card
+ card=$(timeout -s KILL 4 ql_datacall --show_sim_status 2>/dev/null | tr -d '\r\n ')
+ case "$card" in
+  QL_SIM_STATUS_COMPLETE_READY|QL_SIM_STATUS_READY) echo ready;;
+  QL_SIM_STATUS_NOT_INSERT|QL_SIM_STATUS_NOT_INSERTED|QL_SIM_STATUS_ABSENT) echo absent;;
+  *PIN*|*PUK*) echo locked;;
+  *) echo unknown;;
+ esac
+}
+identity() {
+ timeout -s KILL 4 mipc_wan_cli --at_cmd 'AT+CIMI' 2>/dev/null | tr -d '\r' | grep -E '^[0-9]{14,15}$' | head -n1
+}
+while sleep 5; do
+ if ! available; then count=0; last=unknown; continue; fi
+ now=$(cut -d. -f1 /proc/uptime)
+ seen=$(sample)
+ if [ "$seen" != "$last" ]; then last=$seen; count=1; continue; fi
+ count=$((count+1))
+ [ "$seen" != unknown ] || { publish unknown; continue; }
+ if [ "$seen" != ready ]; then
+  if [ ! -f "$pending" ]; then
+   available || continue
+   : > "$pending"
+   rm -f "$ready" /tmp/air6_modem_cache.json
+   if [ "$(ubus call network.interface.wan status | jsonfilter -e '@.up')" = true ]; then ifdown wan >/dev/null 2>&1; fi
+  fi
+  retry=0
+  publish "$seen"
+  continue
+ fi
+ ticks=$((ticks+1))
+ if [ ! -f "$pending" ] && [ -s "$ready" ] && [ "$((ticks%6))" != 0 ]; then publish ready; continue; fi
+ [ "$now" -ge "$retry" ] || continue
+ current=$(identity)
+ [ -n "$current" ] || { publish waiting_identity; continue; }
+ prev=$(cat /data/air6-nr/last_imsi 2>/dev/null)
+ if [ ! -f "$pending" ] && [ -s "$ready" ] && { [ -z "$prev" ] || [ "$prev" = "$current" ]; }; then publish ready; continue; fi
+ [ -z "$(uci -q changes network)" ] && available || continue
+ [ "$(sample)" = ready ] && [ "$(identity)" = "$current" ] || continue
+ : > "$pending"
+ publish configuring
+ retry=$((now+90))
+ if [ -e /data/air6-nr/disabled ] || [ -e /etc/air6-nr.disabled ]; then
+   publish manual; continue
+ fi
+ if [ "$prev" = "$current" ] && [ -f "/data/air6-nr/$boot/completed" ] &&
+    [ "$(uci -q get network.rf_lock.cell_lock_persist)" != 1 ] && [ ! -f /var/run/air6-replay.roaming-hold ]; then
+    available || continue
+    if [ "$(ubus call network.interface.wan status | jsonfilter -e '@.up')" != true ]; then
+      ifup wan >/dev/null 2>&1 || continue
+    fi
+ else
+    stamp=/data/air6-nr/$boot-hotplug/completed
+    rm -f "$stamp"
+    AIR6_RUN_SUFFIX=-hotplug /bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 || continue
+    [ -s "$stamp" ] || continue
+ fi
+ [ "$(sample)" = ready ] && [ "$(identity)" = "$current" ] || continue
+ printf '%s\n' "$boot" > "$ready"
+ rm -f "$pending"
+ publish ready
+done

@@ -5,26 +5,73 @@ const COMPARE_IFNAME='air6-5g', COMPARE_KEY='air6_5g_compare';
 const RADIO_RESTORE='air6_radio_restore', AP_RESTORE='air6_ap_restore';
 const WIDTHS={'2g':[20,40],'5g':[20,40,80,160],'6g':[20,40,80,160,320]};
 
+function frequency_band(frequency) {
+ if(frequency>=2400 && frequency<2500) return '2g';
+ if(frequency>=4900 && frequency<5925) return '5g';
+ if(frequency>=5925 && frequency<=7125) return '6g';
+ return null;
+}
+
+export function parse_channels(dump) {
+ const bands={};
+ let channel=null;
+ for(let line in split(dump || '', '\n')) {
+  const entry=match(line,/^\s*\* ([0-9]+) MHz \[([0-9]+)\](.*)$/);
+  if(entry) {
+   const band=frequency_band(+entry[1]);
+   channel=null;
+   if(!band) continue;
+   channel={number:+entry[2],allowed:!match(entry[3],/disabled|no IR/i)};
+   bands[band] ??= [];
+   push(bands[band],channel);
+   continue;
+  }
+  if(!channel) continue;
+  if(match(line,/^\s*No IR\s*$/i)) channel.allowed=false;
+  const widths=match(line,/^\s*Channel widths:\s+(.+)$/);
+  if(widths) {
+   channel.modes=[];
+   for(let word in split(trim(widths[1]), /\s+/)) {
+    const m=match(word,/^([A-Z]+)?(20|40|80|160|320)(MHz|[+-])?$/);
+    if(m && index(channel.modes,'EHT'+m[2])<0) push(channel.modes,'EHT'+m[2]);
+   }
+  }
+ }
+ return bands;
+}
+
 export function parse_iw(info, dump, station_links) {
- let links=[], link=null, single=null, peers=[], peer=null, stats=null;
- const addr=match(info,/\n\s*addr ([0-9a-f:]+)/i);
- const is_mld=index(info,'MLD with links:')>=0;
+ let links=[], link=null, single=null, peers=[], peer=null, stats=null, link_indent=0;
+ const addr=match(info,/(^|\n)\s*addr ([0-9a-f:]+)/i);
+ const wiphy=match(info,/(^|\n)\s*wiphy ([0-9]+)/);
+ const is_mld=!!match(info,/(^|\n)\s*MLD with links:/);
  for (let line in split(info,'\n')) {
-  let m=match(line,/- link ID\s+([0-9]+) link addr ([0-9a-f:]+)/i);
-  if(m) { link={id:+m[1],address:m[2]}; push(links,link); continue; }
-  m=match(line,/channel ([0-9]+) \(([0-9]+) MHz\), width: ([0-9]+) MHz/);
-  if(m && !is_mld) single={channel:+m[1],frequency:+m[2],width:+m[3]};
-  if(m && link) { link.channel=+m[1];link.frequency=+m[2];link.width=+m[3]; }
+  let m=match(line,/^\s*- link( ID\s+([0-9]+))?( link addr ([0-9a-f:]+))?\s*$/i);
+  if(m) {
+   link=m[2] == null ? null : {id:+m[2],address:m[4]};
+   if(link) push(links,link);
+   continue;
+  }
+  m=match(line,/^\s*channel ([0-9]+) \(([0-9]+) MHz\), width: ([0-9]+(\+[0-9]+)?) MHz/);
+  if(m && !is_mld) single={};
   const current=link || single;
-  m=match(line,/txpower ([0-9.]+) dBm/); if(m && current) current.txpower=+m[1];
+  if(m && current) {
+   current.channel=+m[1];
+   current.frequency=+m[2];
+   current.band=frequency_band(current.frequency);
+   current.width=m[4] ? m[3] : +m[3];
+  }
+  m=match(line,/^\s*txpower (-?[0-9]+(\.[0-9]+)?) dBm/);
+  if(m && current) current.txpower=+m[1];
  }
  for (let line in split(dump,'\n')) {
   let m=match(line,/^Station ([0-9a-f:]+) \(on /i);
   if(m) {peer={address:m[1],links:[]};stats=peer;push(peers,peer);continue;}
   if(!peer) continue;
-  m=match(line,/^\s*Link ([0-9]+):/);
-  if(m) {stats={id:+m[1]};push(peer.links,stats);continue;}
-  m=match(line,/^\s*address: ([0-9a-f:]+)/i);if(m) stats.address=m[1];
+  m=match(line,/^(\s*)Link ([0-9]+):/i);
+  if(m) {stats={id:+m[2]};link_indent=length(m[1]);push(peer.links,stats);continue;}
+  if(stats!=peer && length(match(line,/^[\t ]*/)[0])<=link_indent) stats=peer;
+  m=match(line,/^\s*address: ([0-9a-f:]+)/i);if(m && stats!=peer) stats.address=m[1];
   m=match(line,/^\s*signal:\s*(-?[0-9]+)/);if(m) stats.signal=+m[1];
   m=match(line,/^\s*(rx|tx) bytes:\s*([0-9]+)/);if(m) stats[m[1]+'_bytes']=+m[2];
   m=match(line,/^\s*(rx|tx) bitrate:\s*(.*)/);if(m) stats[m[1]+'_bitrate']=m[2];
@@ -32,12 +79,25 @@ export function parse_iw(info, dump, station_links) {
   m=match(line,/^\s*associated:\s*(yes|no)/);if(m) peer.associated=m[1]=='yes';
  }
  for (let p in peers) {
-  if(!length(p.links) && length(station_links?.[p.address])>1) {
-   p.links=station_links[p.address];p.link_source='kernel_debugfs';
+  const debug_links=station_links?.[lc(p.address)] || [];
+  if(!length(p.links) && length(debug_links)>1) {
+   p.links=map(debug_links,(sample)=>({id:sample.id,address:sample.address}));
+   p.link_source='kernel_debugfs';
+  }
+  for(let sample in p.links) {
+   const ap=filter(links,(item)=>item.id==sample.id)[0];
+   if(ap) {
+    sample.band=ap.band;
+    sample.channel=ap.channel;
+    sample.frequency=ap.frequency;
+    sample.ap_width=ap.width;
+   }
+   const debug=filter(debug_links,(item)=>item.id==sample.id)[0];
+   sample.address ??= debug?.address;
   }
   p.mlo=length(p.links)>0;p.mld_address=p.mlo?p.address:null;
  }
- return {mld_observed:is_mld,address:addr?addr[1]:null,links:links,single:single,peers:peers};
+ return {mld_observed:is_mld,address:addr?addr[2]:null,wiphy:wiphy?+wiphy[2]:null,links:links,single:single,peers:peers};
 }
 
 function separators(v) { for(let i=0;i<length(v);i++){const b=ord(v,i);if(b==0 || b==10 || b==13)return true;}return false;}
@@ -45,7 +105,7 @@ function separators(v) { for(let i=0;i<length(v);i++){const b=ord(v,i);if(b==0 |
 export function create(c, env) {
  function own() {return c.get('wireless',SECTION,'air6_owner')==OWNER;}
  function radios() {
-  const board=env.board() || {}, out=[];
+  const board=env.board() || {}, out=[], channels_by_phy={};
   c.foreach('wireless','wifi-device',function(r) {
    let phyname=null, data=null;
    for(let name,p in board.wlan || {}) {
@@ -53,9 +113,27 @@ export function create(c, env) {
    }
    const radio_index=+(r.radio ?? -1), band=r.band, caps=data?.info?.bands?.[uc(band || '')];
    const native=filter(data?.info?.radios || [],(v)=>v.index==radio_index)[0];
-   const eligible=r.type=='mac80211' && radio_index>=0 && native && native.bands?.[uc(band || '')] && caps?.eht;
-   const modes=filter(caps?.modes || [],(m)=>match(m,/^EHT(20|40|80|160|320)$/) && index(WIDTHS[band] || [],+substr(m,3))>=0);
-   push(out,{id:r['.name'],band:band,phy:phyname,radio:radio_index,htmode:r.htmode,disabled:r.disabled=='1',eligible:!!eligible && length(modes)>0,modes:modes,reason:eligible?'':'Requires EHT and native radio index on a shared wiphy'});
+   const hardware_modes=filter(map(WIDTHS[band] || [],(width)=>'EHT'+width),(mode)=>index(caps?.modes || [],mode)>=0);
+   let eligible=r.type=='mac80211' && radio_index>=0 && native && native.bands?.[uc(band || '')] && caps?.eht && length(hardware_modes)>0;
+   let modes=hardware_modes, reason=eligible?'':'Requires EHT and native radio index on a shared wiphy';
+   if(eligible && env.read_channels) {
+    channels_by_phy[phyname] ??= parse_channels(env.read_channels(phyname));
+    const channels=channels_by_phy[phyname][band], number=+(r.channel || 0);
+    if(length(channels)) {
+     const available=filter(channels,(ch)=>ch.allowed && (!(number>0) || ch.number==number));
+     if(!length(available)) {
+      modes=[];
+      reason='No AP channels available for this radio in the current regulatory domain';
+     } else if(!length(filter(available,(ch)=>!length(ch.modes)))) {
+      modes=filter(hardware_modes,(mode)=>length(filter(available,(ch)=>index(ch.modes,mode)>=0))>0);
+      if(!length(modes)) reason='The current channel does not support the available EHT widths';
+     }
+    }
+   }
+   const current_width=match(r.htmode || '',/^(HT|VHT|HE|EHT)(20|40|80|160|320)[+-]?$/);
+   const equivalent_mode=current_width ? 'EHT'+current_width[2] : null;
+   const default_mode=index(modes,equivalent_mode)>=0 ? equivalent_mode : r.htmode ? null : modes[0];
+   push(out,{id:r['.name'],band:band,phy:phyname,radio:radio_index,channel:r.channel,htmode:r.htmode,disabled:r.disabled=='1',eligible:!!eligible && length(modes)>0,modes:modes,hardware_modes:hardware_modes,default_mode:default_mode,reason:reason});
   });
   return out;
  }
@@ -162,7 +240,7 @@ export function create(c, env) {
   if(length(targets)!=1 || length(filter(member_radios,(r)=>r.band=='2g'))!=1)
    return {ok:false,error:'Expected one 2.4 GHz and one 5 GHz MLO radio'};
   const radio=targets[0], channel=c.get('wireless',radio.id,'channel');
-  const live=observe(IFNAME), live5=filter(live.links,(link)=>link.frequency>=4900 && link.frequency<5925)[0];
+  const live=observe(IFNAME), live5=filter(live.links,(link)=>link.band=='5g')[0];
   if(!live5 || !match(channel || '',/^[0-9]+$/) || live5.channel!=+channel || live5.width!=+substr(radio.htmode || '',3))
    return {ok:false,error:'The current 5 GHz link must match its saved fixed channel and channel width'};
   if(ifname_taken(COMPARE_IFNAME) || env.ifname_exists(COMPARE_IFNAME))
@@ -250,7 +328,7 @@ export function create(c, env) {
    if(seen['index'+r.radio])return {ok:false,error:'Duplicate native radio index'};
    seen[name]=true;seen['index'+r.radio]=true;phy=r.phy;
    const mode=a.modes?.[name] ?? (paused ? prior_modes?.[name] ?? r.htmode : null);
-   if(index(r.modes,mode)<0)return {ok:false,error:'Unsupported EHT width for '+name};
+   if(index(paused?r.hardware_modes:r.modes,mode)<0)return {ok:false,error:'Unsupported EHT width for '+name};
    planned[name]=mode;
    push(targets,{name:name,htmode:mode});
   }

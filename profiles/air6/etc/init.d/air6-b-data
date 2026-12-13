@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+START=96
+STOP=09
+vol=/dev/mmcblk0p25
+dest=/mnt/air6_b_data
+start() {
+    [ "$(cat /tmp/sysinfo/board_name)" = softbank,air6 ] || return 1
+    . /usr/lib/air6-ota-state
+    [ "$(detect_active_slot)" = b ] && [ "$(air6_slot_layout)" = single-b ] || return 1
+    [ "$(cat /sys/class/block/mmcblk0p25/start)" = 577600 ] || return 1
+    [ "$(blkid -s TYPE -o value "$vol")" = ext4 ] && [ "$(blkid -s LABEL -o value "$vol")" = air6_b_data ] || return 1
+    if grep -qs " $dest " /proc/mounts; then
+        grep -qs "^$vol $dest ext4 rw," /proc/mounts
+        return
+    fi
+    [ ! -L "$dest" ] && mkdir -p "$dest" && [ -z "$(ls -A "$dest")" ] || return 1
+    mount -t ext4 -o rw,noatime,nodev,nosuid,noexec "$vol" "$dest" || return 1
+    chmod 700 "$dest"
+}
+stop() {
+    grep -qs "^$vol $dest ext4 " /proc/mounts || return 0
+    umount "$dest"
+}

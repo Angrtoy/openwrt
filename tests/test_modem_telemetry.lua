@@ -337,7 +337,7 @@ reset()
 case.filedata["/proc/cmdline"] = "root=/dev/mmcblk0p39 bootslot=a"
 assert(modem.getSystem({}).activeSlot == nil and modem.getSystem({}).distro == nil)
 case.filedata["/proc/cmdline"] = "root=/dev/mmcblk0p26"
-assert(modem.getSystem({}).activeSlot == "Slot A")
+assert(modem.getSystem({}).activeSlot == nil)
 
 local config = { network = {ipaddr = "192.0.2.1", netmask = "255.255.255.0"}, dhcp = {start = "100", limit = "150"} }
 local commits = 0

@@ -1,0 +1,72 @@
+#!/bin/sh
+# Repair only this MT7990 configuration if hostapd cannot start CAC with MLO.
+# Do not override radar events or force non-compliant channel widths.
+set -eu
+umask 077
+lock=/var/run/air6-mlo.lock
+state=/var/run/air6-mlo-cac.state
+get() { uci -q get "wireless.$1" 2>/dev/null || :; }
+report() { printf '%s\n' "$1" >"$state"; logger -t air6-mlo-cac "$1"; }
+desired() {
+ [ "$(get radio1.band)" = 5g ] && [ "$(get radio1.country)" = CN ] &&
+ [ "$(get radio1.htmode)" = EHT160 ] && [ "$(get radio1.channel)" = 36 ] &&
+ [ "$(get radio1.disabled)" != 1 ] && [ "$(get radio0.disabled)" != 1 ] &&
+ [ "$(get default_radio1.disabled)" != 1 ] && [ "$(get default_radio1.device)" = radio1 ] &&
+ [ "$(get default_radio1.mode)" = ap ] && [ "$(get air6_mlo.air6_owner)" = air6-mlo-v1 ] &&
+ [ "$(get air6_mlo.mlo)" = 1 ] && [ "$(get air6_mlo.device)" = 'radio0 radio1' ]
+}
+has5() {
+ iw dev air6-mld info 2>/dev/null | grep -Eq 'channel [0-9]+ \(5[0-9]{3} MHz\)'
+}
+restore_mld() {
+ [ "$(get air6_mlo.air6_cac_pending)" = 1 ] || return 0
+ [ -z "$(uci changes wireless)" ] || return 1
+ uci set wireless.air6_mlo.disabled=0
+ uci -q delete wireless.air6_mlo.air6_cac_pending
+ uci commit wireless
+ /sbin/wifi reload
+}
+if [ "$(get air6_mlo.air6_cac_pending)" = 1 ]; then
+ restore_mld
+fi
+desired && [ "$(get air6_mlo.disabled)" != 1 ] || exit 0
+# Give native MLO CAC a full window, unless hostapd reports an explicit failure.
+for x in $(seq 1 18); do
+ sleep 5
+ if has5; then report mlo_ready; exit 0; fi
+ if [ "$x" -ge 3 ] && logread -e 'DFS start_dfs_cac' 2>/dev/null | grep -q failed; then break; fi
+done
+desired && [ "$(get air6_mlo.disabled)" != 1 ] && [ -z "$(uci changes wireless)" ] || exit 0
+mkdir "$lock" 2>/dev/null || exit 0
+trap 'restore_mld || :; rmdir "$lock" 2>/dev/null || :' EXIT
+trap 'exit 1' HUP TERM INT
+has5 && exit 0
+# Always use an existing AP, with its configured authentication.
+case "$(get default_radio1.encryption)" in sae|sae-mixed|psk2|psk2+ccmp|sae-mixed+ccmp) ;; *) exit 0;; esac
+report standalone_cac
+uci set wireless.air6_mlo.air6_cac_pending=1
+uci set wireless.air6_mlo.disabled=1
+uci commit wireless
+/sbin/wifi reload
+for x in $(seq 1 24); do
+ sleep 4
+ desired && [ "$(get air6_mlo.air6_cac_pending)" = 1 ] || exit 0
+ status=$(ubus call hostapd.phy0.1-ap0 get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null || :)
+ if [ "$status" = ENABLED ] && iw dev phy0.1-ap0 info | grep -q 'width: 160 MHz'; then
+  report cac_complete
+  break
+ fi
+done
+restore_mld
+for x in $(seq 1 8); do
+ sleep 3
+ if has5; then report mlo_restored; exit 0; fi
+done
+# No usable 5 GHz link after both attempts. Stay inside the CN profile.
+desired && [ "$(get air6_mlo.disabled)" = 0 ] && [ -z "$(uci changes wireless)" ] || exit 0
+iw phy phy0 channels | grep -A2 '5745 MHz \[149\]' | grep -q VHT80 || exit 1
+uci set wireless.radio1.channel=149
+uci set wireless.radio1.htmode=EHT80
+uci commit wireless
+/sbin/wifi reload
+report fallback_80

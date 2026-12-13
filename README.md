@@ -3,7 +3,7 @@
 # SoftBank Air 6 — OpenWrt (Linux 6.18.65)
 
 **专为 SoftBank Air ターミナル 6（MT6990 / MediaTek T830）打造的 OpenWrt 满血固件**  
-**默认 Aurora 主题 · 简体中文 / English / 日本語 三语自动适配 · 零变砖 A/B 在线 OTA · 原生签名全频段 5G 基带**
+**Aurora · 简体中文 / English / 日本語 · 签名差分更新 · 5G SA · Wi-Fi 7 MLO**
 
 [![中文文档](https://img.shields.io/badge/文档-简体中文-blue?style=flat-square)](README.md)
 [![English Docs](https://img.shields.io/badge/Docs-English-green?style=flat-square)](README_EN.md)
@@ -13,6 +13,12 @@
 **语言 / Language / 言語:** **简体中文** | [English](README_EN.md) | [日本語](README_JA.md)
 
 </div>
+
+当前开发基线为 512 MiB 根分区原型机，版本 26.12.07-r2。已适配设备进入 **系统 → Air6 固件 → 检查更新**。仅从 2026121301 安装此差分，保留配置。请先阅读[适用范围与更新说明](docs/air6-profile.md)。旧版完整镜像不适用于这台原型机。
+
+<details>
+<summary>旧版完整固件资料（仅适用于此前的双系统设备）</summary>
+
 
 ---
 
@@ -126,3 +132,5 @@ openwrt/
 
 - 本项目仅供 SoftBank Air 6 硬件学习与个人网络研究使用，刷机存在一定风险，请务必遵循文档步骤操作。
 - 严禁在 SP Flash Tool 中执行 `Format` / `Format All`，否则可能清除设备独有的 IMEI 与射频校准数据。
+
+</details>

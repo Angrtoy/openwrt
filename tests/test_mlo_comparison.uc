@@ -1,6 +1,6 @@
 'use strict';
 
-import { create } from 'air6.mlo';
+import { create, parse_iw } from 'air6.mlo';
 
 function check(condition, message) {
 	if (!condition) die(message);
@@ -80,6 +80,48 @@ function fixture() {
 
 function start(f) { return f.actions().configure({operation: 'compare_5g'}); }
 function restore(f) { return f.actions().configure({operation: 'restore_mlo'}); }
+
+{
+	const f=fixture();
+	f.persisted.wireless.radio1.htmode='HE80';
+	const radio=f.actions().status().radios[1];
+	check(radio.channel=='149' && radio.htmode=='HE80' && radio.default_mode=='EHT80',
+		'An existing 80 MHz HE radio should default to the equivalent EHT width');
+}
+
+{
+	const info='Interface air6-mld\n\twiphy 0\n\tMLD with links:\n' +
+		'\t - link ID  3 link addr 02:00:00:00:00:03\n\t channel 149 (5745 MHz), width: 80 MHz\n' +
+		'\t - link ID  0\n\t channel 6 (2437 MHz), width: 20 MHz\n\t txpower -1.50 dBm\n' +
+		'\t - link link addr 02:00:00:00:00:04\n\t channel 33 (6115 MHz), width: 320 MHz\n' +
+		'\t - link ID  2\n\t channel 2 (5935 MHz), width: 20 MHz\n';
+	const dump='Station 02:00:00:AA:00:10 (on air6-mld)\n\tTXQ stats omitted\n' +
+		'\ttx bitrate: 6.0 MBit/s\n\tLink 0:\n\t\trx bitrate: 286.8 MBit/s 20MHz EHT\n' +
+		'\tLink 3:\n\t\ttx bitrate: 1200.9 MBit/s 80MHz EHT\n\trx bitrate: 12.0 MBit/s\n\tassociated: yes\n' +
+		'Station 02:00:00:00:00:11 (on air6-mld)\n\ttx bitrate: 2401.9 MBit/s\n' +
+		'Station 02:00:00:00:00:12 (on air6-mld)\n\ttx bitrate: 1200.9 MBit/s\n';
+	const debug={
+		'02:00:00:aa:00:10':[{id:0,address:'02:00:00:00:00:20'}],
+		'02:00:00:00:00:11':[{id:0,address:'02:00:00:00:00:21'},{id:3,address:'02:00:00:00:00:31'}],
+		'02:00:00:00:00:12':[{id:0,address:'02:00:00:00:00:22'}],
+	};
+	const state=parse_iw(info,dump,debug), peer=state.peers[0], inferred=state.peers[1], unknown=state.peers[2];
+	check(state.mld_observed && state.wiphy==0 && length(state.links)==3, 'Expected only explicitly identified kernel links');
+	check(state.links[1].band=='2g' && state.links[1].txpower==-1.5 && state.links[2].band=='6g',
+		'Expected signed power and actual frequency-to-band mapping');
+	check(peer.associated && peer.tx_bitrate=='6.0 MBit/s' && peer.rx_bitrate=='12.0 MBit/s',
+		'Station-wide values must stay separate from nested link samples');
+	check(peer.links[0].address=='02:00:00:00:00:20' && peer.links[0].band=='2g' &&
+		peer.links[0].rx_bitrate=='286.8 MBit/s 20MHz EHT', 'Expected link address and RX rate for the matching ID');
+	check(peer.links[1].channel==149 && peer.links[1].ap_width==80 &&
+		peer.links[1].tx_bitrate=='1200.9 MBit/s 80MHz EHT' && peer.links[1].rx_bitrate==null,
+		'Expected actual AP channel and width with no fabricated client RX rate');
+	check(inferred.link_source=='kernel_debugfs' && inferred.links[1].band=='5g' && inferred.links[1].tx_bitrate==null &&
+		inferred.tx_bitrate=='2401.9 MBit/s', 'Station-wide rate must not be copied to inferred links');
+	check(!unknown.mlo && !length(unknown.links), 'A lone debugfs link is insufficient to confirm MLO');
+	const single=parse_iw('channel 36 (5180 MHz), width: 80+80 MHz', '', {});
+	check(single.single.band=='5g' && single.single.width=='80+80', 'Non-contiguous bandwidth must stay explicit');
+}
 
 {
 	const f=fixture();
@@ -163,6 +205,35 @@ for (let failure in ['interface name', 'duplicate SSID', 'automatic channel', 'w
 function save_profile(f, enabled, ssid, exclusive, mode) {
 	return f.actions().configure({operation:'save_mlo', enabled, ssid, encryption:'sae',
 		devices:['radio0','radio1'], modes:{radio0:'EHT40',radio1:mode || 'EHT80'}, hidden:false, exclusive});
+}
+
+{
+	const f=fixture(), board=f.env.board().wlan.phy0.info;
+	f.persisted.wireless.radio2={'.name':'radio2','.type':'wifi-device',type:'mac80211',phy:'phy0',
+		radio:'2',band:'6g',channel:'auto',htmode:'EHT80'};
+	push(board.radios,{index:2,bands:{'6G':true}});
+	board.bands['6G']={eht:true,modes:['EHT80','EHT320']};
+	let queries=0;
+	f.env.read_channels=(name)=>{
+		check(name=='phy0', 'Expected a single shared wiphy');
+		queries++;
+		return 'Band 1:\n * 2437 MHz [6]\n Channel widths: 20MHz HT40- HT40+\n' +
+			'Band 2:\n * 5200 MHz [40]\n Channel widths: 20MHz VHT80 VHT160\n' +
+			' * 5745 MHz [149]\n Channel widths: 20MHz HT40+ VHT80\n' +
+			'Band 4:\n * 5955 MHz [1] (disabled)\n * 5975 MHz [5]\n No IR\n';
+	};
+	const radios=f.actions().status().radios;
+	const five=filter(radios,(r)=>r.band=='5g')[0], six=filter(radios,(r)=>r.band=='6g')[0];
+	check(queries==1, 'Shared radio channels should only be queried once per status');
+	check(five.default_mode=='EHT80' && index(five.hardware_modes,'EHT160')>=0 && index(five.modes,'EHT160')<0,
+		'An EHT160-capable PHY must respect the EHT80 limit of channel 149');
+	check(!six.eligible && length(six.modes)==0 && index(six.hardware_modes,'EHT320')>=0,
+		'Hardware capability alone must not enable an unavailable 6 GHz AP');
+	check(!save_profile(f,true,'Fixture AP',true,'EHT160').ok && length(f.env.writes)==0,
+		'A width forbidden on the selected channel must be rejected before saving');
+	f.persisted.wireless.radio1.channel='40';
+	check(save_profile(f,true,'Fixture AP',true,'EHT160').ok && f.env.reloads==0,
+		'An allowed 160 MHz selection may be saved without activating Wi-Fi');
 }
 
 {

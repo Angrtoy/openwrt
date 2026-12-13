@@ -61,9 +61,9 @@ for (const initial of [undefined, '0', '1']) {
 console.log('MLO legacy AP restore fixtures passed');
 
 const viewSource = fs.readFileSync(path.join(__dirname, '../custom_files/www/luci-static/resources/view/air6/mlo.js'), 'utf8');
-const liveSource = viewSource.slice(viewSource.indexOf('function liveStatus('), viewSource.indexOf('return view.extend('));
+const liveSource = viewSource.slice(viewSource.indexOf('function bandName('), viewSource.indexOf('return view.extend('));
 const renderLive = new Function('E', '_', 'text', 'table', liveSource + '\nreturn liveStatus;')(
-    (tag, props, content) => content, value => value, String, () => []
+    (tag, props, content) => content, value => value, value => value ?? '—', (headers, rows) => ({ headers, rows })
 );
 const peer = { address: '02:00:00:00:00:01', mlo: false, links: [] };
 const paragraph = observed => renderLive({ observed: { ...observed, peers: [peer] } })
@@ -71,8 +71,15 @@ const paragraph = observed => renderLive({ observed: { ...observed, peers: [peer
 assert(paragraph({ mld_observed: true }).includes('Client link mode unconfirmed'));
 assert(paragraph({ single: { channel: 149, frequency: 5745, width: 80 } }).includes('Single-link client'));
 peer.mlo = true;
-peer.links = [{ id: 0 }, { id: 1 }];
+peer.links = [{ id: 0, band: '2g', channel: 6, ap_width: 20 },
+    { id: 1, band: '5g', channel: 149, ap_width: 80, tx_bitrate: '1200.9 MBit/s' }];
+peer.tx_bitrate = '6.0 MBit/s';
 assert(paragraph({ mld_observed: true }).includes('Kernel reports MLO client, 2 links'));
+const detail = renderLive({ observed: { mld_observed: true, peers: [peer] } });
+assert(detail.includes('Station RX / TX PHY rate · — / 6.0 MBit/s'));
+const linkTable = detail.find(row => row?.headers?.includes('AP Width MHz'));
+assert.deepEqual(linkTable.rows[1], [1, undefined, '5 GHz', 149, 80, undefined, '— / —', '— / 1200.9 MBit/s']);
+assert.equal(renderLive({ observed: { peers: [{ ...peer, associated: false }] } }).includes('No associated clients observed.'), true);
 console.log('MLO client status distinguishes observed single-link and missing link evidence');
 
 const loadView = new Function('_', 'view', 'rpc', 'L', viewSource);

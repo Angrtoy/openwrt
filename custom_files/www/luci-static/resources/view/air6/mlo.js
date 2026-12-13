@@ -24,25 +24,28 @@ function table(headers, rows) {
   E('td', { class: 'td' }, text(v)))))));
 }
 
+function bandName(band) {
+ return ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' })[band] || text(band);
+}
+
 function liveStatus(s) {
  const observed = s.observed || {}, host = s.hostapd || {}, links = host.links || {};
- const kernelLinks = observed.links || [], peers = observed.peers || [];
+ const kernelLinks = observed.links || [], peers = (observed.peers || []).filter(peer => peer.associated !== false);
  const result = [
   E('h3', {}, _('Runtime Status')),
   E('p', {}, _('Config: ') + ((s.mlo_enabled ?? (s.enabled && !s.comparison)) ? _('Enabled') : s.configured ? _('Saved (not enabled)') : _('Disabled')) +
    _('; Kernel MLD interface: ') + (observed.mld_observed ? _('Observed') :
     s.comparison_live ? _('Inactive in 5 GHz comparison') : _('Not observed yet'))),
-  E('p', {}, _('Active AP: ') + text(s.active_ifname) + '; wiphy: ' + text(host.wiphy) +
+  E('p', {}, _('Active AP: ') + text(s.active_ifname) + '; wiphy: ' + text(observed.wiphy ?? host.wiphy) +
    (observed.mld_observed ? _('; MLD Address: ') + text(observed.address || host.macaddr) : '')),
-  E('p', {}, _('Configuration and link readiness do not guarantee a client is using multi-link. Links and clients below reflect live hostapd and kernel state.'))
  ];
  if (Object.keys(links).length)
   result.push(E('h4', {}, _('hostapd Links')), table([_('Link'), 'Radio', _('Link Address'), _('Status')],
    Object.keys(links).map(id => [id, links[id].radio, links[id].macaddr,
     links[id].pending ? _('Applying') : links[id].running ? _('Ready') : _('Not Ready')])));
  if (kernelLinks.length)
-  result.push(E('h4', {}, _('Kernel Links')), table([_('Link'), _('Address'), _('Channel / MHz'), _('Width MHz'), _('Power dBm')],
-   kernelLinks.map(l => [l.id, l.address, text(l.channel) + ' / ' + text(l.frequency), l.width, l.txpower])));
+  result.push(E('h4', {}, _('Kernel Links')), table([_('Link'), _('Address'), _('Band'), _('Channel / MHz'), _('Width MHz'), _('Power dBm')],
+   kernelLinks.map(l => [l.id, l.address, bandName(l.band), text(l.channel) + ' / ' + text(l.frequency), l.width, l.txpower])));
  if (observed.single)
   result.push(E('p', {}, _('Single-link AP channel / frequency / width: ') +
    observed.single.channel + ' / ' + observed.single.frequency + ' MHz / ' + observed.single.width + ' MHz'));
@@ -62,9 +65,12 @@ function liveStatus(s) {
    : observed.single ? _('Single-link client') : _('Client link mode unconfirmed');
   result.push(E('p', {}, text(peer.address) + ' — ' + linkStatus +
    (peer.authorized === true ? _(', authorized') : peer.authorized === false ? _(', unauthorized') : '')));
+  if (peer.rx_bitrate || peer.tx_bitrate)
+   result.push(E('p', {}, _('Station RX / TX PHY rate') + ' · ' + text(peer.rx_bitrate) + ' / ' + text(peer.tx_bitrate)));
   if ((peer.links || []).length)
-   result.push(table([_('Link'), _('Address'), _('Signal dBm'), _('RX / TX Bytes'), _('RX / TX Bitrate')],
-    peer.links.map(l => [l.id, l.address, l.signal,
+   result.push(table([_('Link'), _('Address'), _('Band'), _('Channel'), _('AP Width MHz'), _('Signal dBm'),
+    _('RX / TX Bytes'), _('RX / TX PHY rate')],
+    peer.links.map(l => [l.id, l.address, bandName(l.band), l.channel, l.ap_width, l.signal,
      text(l.rx_bytes) + ' / ' + text(l.tx_bytes),
      text(l.rx_bitrate) + ' / ' + text(l.tx_bitrate)])));
  }
@@ -94,6 +100,7 @@ return view.extend({
   const notice = E('p', { role: 'status' });
   const comparisonStatus = E('p');
   const coexistStatus = E('p');
+  const widthHint = E('p');
   const applyHint = E('p');
   let latest = initial;
   let busy = false;
@@ -182,24 +189,30 @@ return view.extend({
   const mlo = editor('mlo', _('MediaTek Wi-Fi 7 MLO'), ['sae', 'owe'], saveMlo);
   const exclusive = E('input', { id: 'mlo-exclusive', type: 'checkbox' });
   const radios = [];
+  function modeOptions(modes) {
+   return [E('option', { value: '' }, _('Select EHT mode')),
+    ...(modes || []).map(value => E('option', { value: value }, value))];
+  }
   const radioRows = (initial.radios || []).map(radio => {
-   const label = radio.band == '2g' ? '2.4 GHz' : radio.band == '5g' ? '5 GHz' : radio.band == '6g' ? '6 GHz' : text(radio.band);
+   const label = bandName(radio.band);
    const choose = E('input', { type: 'checkbox', 'aria-label': label });
    const mode = E('select', { class: 'cbi-input-select', 'aria-label': label + ' ' + _('EHT mode') },
-    (radio.modes || []).map(value => E('option', { value: value }, value)));
-   radios.push({ radio, choose, mode });
+    modeOptions(radio.modes));
+   const savedMode = E('td', { class: 'td' });
+   const hardwareModes = E('td', { class: 'td' });
+   const availability = E('td', { class: 'td' });
+   radios.push({ radio, choose, mode, savedMode, hardwareModes, availability });
    mlo.controls.push(choose, mode);
-   return E('tr', { class: 'tr' }, [E('td', { class: 'td' }, choose),
-    E('td', { class: 'td' }, label), E('td', { class: 'td' }, mode),
-    E('td', { class: 'td' }, radio.eligible ? _('Available') : _(text(radio.reason)))]);
+   return E('tr', { class: 'tr' }, [E('td', { class: 'td' }, choose), E('td', { class: 'td' }, label),
+    savedMode, hardwareModes, E('td', { class: 'td' }, mode), availability]);
   });
   mlo.controls.push(exclusive);
   const endComparison = button(_('End 5 GHz comparison and keep MLO off'), () => saveMlo(mlo));
   mlo.extra.append(comparisonStatus, endComparison, field(_('Exclusive MLO'), exclusive), coexistStatus,
    E('details', {}, [E('summary', {}, _('MLO radios and channel widths')),
     E('div', { style: 'overflow-x: auto' }, E('table', { class: 'table' }, [E('tr', { class: 'tr table-titles' },
-     [_('Select'), _('Band'), _('EHT mode'), _('Availability')]
-      .map(header => E('th', { class: 'th' }, header)))].concat(radioRows)))]));
+     [_('Select'), _('Band'), _('Saved radio channel / mode'), _('Hardware EHT modes'), _('MLO EHT mode'), _('Availability')]
+      .map(header => E('th', { class: 'th' }, header)))].concat(radioRows))), widthHint]));
 
   function saveMlo(form) {
    const chosen = radios.filter(row => row.choose.checked);
@@ -208,7 +221,11 @@ return view.extend({
     showError(_('Choose two or three available radios on the same wireless chip.'));
     return;
    }
-   const modes = Object.fromEntries(chosen.map(row => [row.radio.id, row.mode.value]));
+   if (form.enabled.checked && chosen.some(row => !row.mode.value)) {
+    showError(_('Choose a supported EHT mode for each selected radio.'));
+    return;
+   }
+   const modes = Object.fromEntries(chosen.filter(row => row.mode.value).map(row => [row.radio.id, row.mode.value]));
    act(() => send('save_mlo', form, '', chosen.map(row => row.radio.id), modes, exclusive.checked), form);
   }
 
@@ -244,6 +261,18 @@ return view.extend({
    }
    const enabled = next.mlo_enabled ?? (next.enabled && !next.comparison);
    const preserveMlo = mlo.dirty();
+   for (const row of radios) {
+    const current = (next.radios || []).find(radio => radio.id == row.radio.id);
+    if (current) {
+     if (!preserveMlo && String(current.modes) != String(row.radio.modes)) {
+      row.mode.replaceChildren(...modeOptions(current.modes));
+     }
+     if (!preserveMlo) row.radio = current;
+    }
+    row.savedMode.textContent = text(current?.channel) + ' / ' + text(current?.htmode);
+    row.hardwareModes.textContent = text((current?.hardware_modes || current?.modes || []).join(', ') || null);
+    row.availability.textContent = current?.eligible ? _('Available') : _(text(current?.reason));
+   }
    if (!preserveMlo) {
     const selected = Array.isArray(next.devices) ? [...next.devices] : String(next.devices || '').split(/\s+/).filter(Boolean);
     const defaults = ['2g', '5g'].map(band => radios.find(row => row.radio.band == band && row.radio.eligible));
@@ -253,7 +282,9 @@ return view.extend({
     for (const { radio, choose, mode } of radios) {
      choose.checked = selected.includes(radio.id);
      const choices = radio.modes || [];
-     mode.value = [next.modes?.[radio.id], radio.htmode, choices[0]].find(value => choices.includes(value)) || '';
+     const fallback = radio.default_mode === undefined ? choices[0] : radio.default_mode;
+     mode.value = [next.modes?.[radio.id], radio.htmode, fallback]
+      .find(value => choices.includes(value)) || '';
     }
     exclusive.checked = next.exclusive !== false;
    }
@@ -275,6 +306,9 @@ return view.extend({
     if (!row.radio.eligible) row.choose.disabled = true;
     if (row.choose.disabled || !row.choose.checked) row.mode.disabled = true;
    }
+   widthHint.hidden = !radios.some(({ radio, choose, mode }) => choose.checked && mode.value &&
+    Number(mode.value.slice(3)) > Number(String(radio.htmode || '').match(/[0-9]+/)?.[0]));
+   widthHint.textContent = _('Before applying a wider mode, verify that the channel supports it in Network > Wireless. Access points on the same radio share its channel width.');
    const dirty = editors.some(form => form.dirty());
    apply.disabled = busy || !writable || dirty;
    applyHint.textContent = dirty ? _('Save your edits before applying Wi-Fi.') :

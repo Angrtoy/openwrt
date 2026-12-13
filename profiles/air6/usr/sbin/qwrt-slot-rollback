@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+. /usr/lib/air6-ota-state
+
+[ "$#" -le 1 ] || exit 1
+air6_has_ab_layout || { echo 'Rollback requires intact A/B partitions.' >&2; exit 1; }
+air6_lock_slot || { echo 'Another slot operation or reboot is pending.' >&2; exit 1; }
+current="$(detect_active_slot)" || { echo 'Cannot identify the active slot.' >&2; exit 1; }
+if air6_trial_pending; then
+	air6_read_trial && [ "$current" = "$AIR6_TRIAL_SLOT" ] || {
+		echo 'The active slot does not match the saved trial.' >&2
+		exit 1
+	}
+	target="$AIR6_TRIAL_ORIG"
+else
+	case "$current" in a) target=b ;; b) target=a ;; *) exit 1 ;; esac
+fi
+[ "${1:-$target}" = "$target" ] || { echo 'Requested slot is not the standby slot.' >&2; exit 1; }
+air6_write_confirmed_slot "$target" || {
+	echo 'Could not verify standby-slot boot priority.' >&2
+	exit 1
+}
+air6_queue_reboot "Rollback to Slot $target"
+printf 'Verified rollback to slot %s. Reboot queued.\n' "$target"

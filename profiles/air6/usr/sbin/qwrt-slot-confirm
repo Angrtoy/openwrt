@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+. /usr/lib/air6-ota-state
+
+[ "$#" -eq 0 ] || exit 1
+air6_has_ab_layout || { echo 'Slot confirmation requires intact A/B partitions.' >&2; exit 1; }
+air6_lock_slot || { echo 'Another slot operation or reboot is pending.' >&2; exit 1; }
+current="$(detect_active_slot)" || { echo 'Cannot identify the active slot.' >&2; exit 1; }
+if air6_trial_pending; then
+	air6_read_trial && [ "$current" = "$AIR6_TRIAL_SLOT" ] || {
+		echo 'The active slot does not match the saved trial.' >&2
+		exit 1
+	}
+fi
+air6_write_confirmed_slot "$current" || {
+	echo 'Could not verify current-slot boot priority.' >&2
+	exit 1
+}
+touch "$AIR6_TRIAL_CONFIRMED"
+rm -f "$AIR6_TRIAL_CONFIG"
+sync
+logger -t air6-trial-guard "Operator confirmed Slot $current after boot-control readback."
+printf 'Confirmed current slot %s.\n' "$current"
