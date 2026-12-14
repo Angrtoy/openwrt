@@ -1,4 +1,4 @@
-// Air6 RC4. All writes are performed by the unmodified vendor program.
+// Air6 RC5. All writes are performed by the unmodified vendor program.
 // No raw USB protocol, fixed screen positions, or unattended download retries.
 using System;
 using System.Collections.Generic;
@@ -99,7 +99,7 @@ public sealed class Air6 {
         var file=Xml.Replace('\\','/');
         File.WriteAllLines(Path.Combine(Tool,"history.ini"),
             new[]{"[RecentOpenFile]","flashxmlHistory="+file,"lastFlashXMLDir="+file},Encoding.ASCII);
-        log("3 / 3    "+model+"   "+Plan.table.Length+" 项已校验，保留 NV 和 qraw");
+        log("3 / 3    "+model+"   "+Plan.table.Length+" 项已校验，写入 qraw，保留 NV");
     }
     public Process Open() {
         Require(Process.GetProcessesByName("SPFlashToolV6").Length==0,"已有刷机工具运行，请勿同时打开多个实例。");
@@ -180,7 +180,7 @@ public sealed class Air6 {
 }
 
 internal sealed class Launcher : Form {
-    readonly string[] models={"Factory","39Wrt","OpenWrt","AirOS","Single"};
+    readonly string[] models={"Factory","39Wrt","OpenWrt","AirOS","Single","Stock43"};
     readonly ComboBox layout=new ComboBox();
     readonly TextBox status=new TextBox();
     readonly Panel buttons=new Panel();
@@ -228,7 +228,7 @@ internal sealed class Launcher : Form {
         thread.Start();
     }
     public Launcher() {
-        Text="Air6   /   Windows 线刷助手     RC4";
+        Text="Air6   /   Windows 线刷助手     RC5";
         Font=new Font("Microsoft YaHei UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -236,17 +236,18 @@ internal sealed class Launcher : Form {
         FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen;
         Line("Air6   /   自动线刷",22,42,18,ink);
-        Line("先拔下 Air6 的 USB 和电源。请选择现有分区布局，工具不会自动识别主板。",72,28,10,ink);
+        Line("先拔下 USB 和电源。用 Check.html 核对本机 GPT，原厂机可能是 1 或 6。",72,28,10,ink);
         layout.SetBounds(30,107,584,34); layout.DropDownStyle=ComboBoxStyle.DropDownList;
         layout.Font=new Font(Font.FontFamily,11);
         layout.Items.AddRange(new object[]{
-            "1    Factory    原厂 512 MiB 双系统  ·  fh_data",
+            "1    Factory    512 MiB 双系统  ·  fh_data",
             "2    39Wrt    512 MiB 双系统  ·  39wrt_info",
             "3    OpenWrt    128 MiB 双系统  ·  user_data 128 MiB",
             "4    AirOS    128 MiB 双系统  ·  user_data 32 MiB",
-            "5    Single    已合并的单系统  ·  air6_b_data"});
+            "5    Single    已合并的单系统  ·  air6_b_data",
+            "6    Stock43    A775 原厂 43 项  ·  user_data 0xBD4F0000"});
         Controls.Add(layout);
-        Line("将重装系统、基带、LK，清空 user_data。请先备份！保留 NV 和 qraw。",153,28,10,Color.SaddleBrown);
+        Line("将重装系统、基带、LK，清空 user_data。请先备份！写入 qraw，保留 NV。",153,28,10,Color.SaddleBrown);
         buttons.SetBounds(30,190,590,47); Controls.Add(buttons);
         ActionButton("安装 USB 驱动",0,132,false,()=>Install("Driver.exe"));
         ActionButton("VC++ x86",142,100,false,()=>Install("VC_redist.x86.exe"));
@@ -257,7 +258,7 @@ internal sealed class Launcher : Form {
         status.ScrollBars=ScrollBars.Vertical; status.ForeColor=ink; Controls.Add(status);
         Line("仅在提示等待连接后接入目标设备。进度和结果以 SP Flash Tool 为准。",427,34,10,accent);
         kit=new Air6(AppDomain.CurrentDomain.BaseDirectory,Log);
-        Log("自动刷机会校验文件并请求下载。请在工具中确认 Continue 或取消 Cancel。");
+        Log("遇到 Security deny 请停止并保存日志，勿格式化或跳项重试。");
         Log("请断开其他待刷设备，确认后接入设备将直接写入。首次刷机请先回读备份。");
         FormClosing+=(s,e)=>{if(busy) e.Cancel=true;};
     }
@@ -266,7 +267,7 @@ internal sealed class Launcher : Form {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool owner;
-        using(var gate=new Mutex(true,@"Local\Air6AutoRC4",out owner)) {
+        using(var gate=new Mutex(true,@"Local\Air6AutoRC5",out owner)) {
             if(!owner) {MessageBox.Show("已有一个线刷助手正在运行。"); return;}
             Application.Run(new Launcher());
         }

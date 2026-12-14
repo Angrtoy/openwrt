@@ -1,4 +1,4 @@
-"""Compile the offline Windows launcher against the published, unchanged RC4 archive."""
+"""Compile the offline Windows launcher against the matching RC5 archive."""
 import argparse
 import base64
 import hashlib
@@ -13,11 +13,11 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from build_air6_spft import EDITIONS, ASSETS, NAME, targets, geometry, digest, check
 
-BASE = '2216d23838a30b5b5bd979d1e6209c592a35db9636e883357564b06d7787def4'
+BASE = '05f7ad0a0a4a25fbe02602198e9aac240cfd19a5dfe0d4519b670c4bec90bbb0'
 ORIGINAL = NAME + '/'
 EXE = 'Air6-Auto.exe'
-LABEL = 'Air6-RC4-Auto'
-PROTECT = {'pgpt','sgpt','preloader','preloader_backup','qraw','raw1','raw2','nvdata',
+LABEL = 'Air6-RC5-Auto'
+PROTECT = {'pgpt','sgpt','preloader','preloader_backup','raw1','raw2','nvdata',
            'nvram','nvcfg','protect1','protect2','seccfg','air6_b_data','air6_b_meta'}
 
 
@@ -37,7 +37,7 @@ def manifest(z):
     tools = {k[len(ORIGINAL+'SPFlashTool/'):]: checksum([k[len(ORIGINAL):]])
              for k in z.namelist() if k.startswith(ORIGINAL+'SPFlashTool/') and k.endswith(('.exe','.dll'))}
     files = {k[len(ORIGINAL+'files/'):]: checksum([k[len(ORIGINAL):]]) for k in z.namelist()
-             if k.startswith(ORIGINAL+'files/') and k.endswith(('.img','.xsd','DA_BR.bin')) and not k.endswith('/qraw.img')}
+             if k.startswith(ORIGINAL+'files/') and k.endswith(('.img','.xsd','DA_BR.bin'))}
     options = read('SPFlashTool/option.ini')
     for key in (b'Download_Only=true', b'Firmware_Upgrade=false', b'Format_All_Download=false'):
         check(key in options.splitlines(), 'Unexpected download setting')
@@ -46,7 +46,6 @@ def manifest(z):
     for edition, (_, _, layer, _) in EDITIONS.items():
         xml = ET.fromstring(read('files/'+edition+'/scatter.in'))
         selected = targets(edition)
-        del selected['qraw']
         check(not PROTECT.intersection(selected), 'Unexpected protected partition')
         nodes = xml.findall('.//partition_index')
         parts = geometry(edition)
@@ -56,26 +55,22 @@ def manifest(z):
             check(node.findtext('partition_name') == part and
                   int(node.findtext('partition_size'), 0) == length and
                   all(int(node.findtext(k), 0) == start for k in ('physical_start_addr','linear_start_addr')), part)
-            if part == 'qraw':
-                for k, v in dict(file_name='NONE', is_download='false', is_upgradable='false',
-                                 operation_type='PROTECTED').items():
-                    node.find(k).text = v
             check(node.findtext('is_download') == str(part in selected).lower(), part)
             check(node.findtext('file_name') == selected.get(part,'NONE'), part)
             if part in selected:
                 check(node.findtext('region')=='EMMC_USER' and node.findtext('operation_type')=='UPDATE', part)
                 table.append([part,selected[part],str(length)])
-        check(len(table) == (30 if edition=='Single' else 32), edition)
+        check(len(table) == (31 if edition=='Single' else 33), edition)
         if layer not in roots:
             roots[layer] = checksum(['files/system.bin','files/'+layer+'.bin'])
         result['layouts'][edition] = dict(layer=layer, root=roots[layer], table=table,
             flash=pack(read('files/'+edition+'/flash.in')),
-            scatter=pack(ET.tostring(xml, encoding='utf-8', xml_declaration=True, short_empty_elements=False)))
+            scatter=pack(read('files/'+edition+'/scatter.in')))
     return result
 
 
 def compile_launcher(zip_path, out):
-    check(digest(zip_path) == BASE, 'Use the original GitHub RC4 ZIP')
+    check(digest(zip_path) == BASE, 'Use the original GitHub RC5 ZIP')
     with ZipFile(zip_path) as z, tempfile.TemporaryDirectory() as tmp:
         config = Path(tmp)/'config.json'
         config.write_text(json.dumps(manifest(z)),encoding='ascii')
@@ -90,7 +85,7 @@ def compile_launcher(zip_path, out):
 
 
 def bundle(zip_path, out):
-    check(digest(zip_path)==BASE, 'Use the original GitHub RC4 ZIP')
+    check(digest(zip_path)==BASE, 'Use the original GitHub RC5 ZIP')
     with ZipFile(zip_path) as src:
         for kind in ('Launcher','Full'):
             path = out/(LABEL+'-'+kind+'.zip')
@@ -101,10 +96,8 @@ def bundle(zip_path, out):
                 if kind=='Full':
                     for key in src.namelist():
                         rel=key[len(ORIGINAL):]
-                        if rel.startswith(('files/','SPFlashTool/')) or rel in ('Components.txt','air6-health.sh'):
-                            if rel.endswith(('/qraw.img','/scatter.in','/flash.in')):
-                                continue
-                            with src.open(key) as source, dest.open(prefix+rel,'w') as target:
+                        if rel.startswith(('files/','SPFlashTool/')) or rel in ('Components.txt','air6-health.sh','Check.html','README.txt','Start.cmd','Match.ps1'):
+                            with src.open(key) as source, dest.open(prefix+rel,'w',force_zip64=src.getinfo(key).file_size >= 2**31) as target:
                                 shutil.copyfileobj(source,target,1<<20)
             with ZipFile(path) as archive:
                 check(archive.testzip() is None, 'Bad ZIP CRC')

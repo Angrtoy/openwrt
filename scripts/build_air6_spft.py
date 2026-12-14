@@ -18,7 +18,7 @@ ROM_SHA = '6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6'
 LAYOUT_SHA = '46adde541dca214637f322ff86b8755b45b22638016c771855859e84b2001a21'
 ROM_SIZE = 84 << 20
 SIZE = 512 << 20
-NAME = 'Air6-r4-SPFT-RC4'
+NAME = 'Air6-r4-SPFT-RC5'
 EPOCH = 1797120000
 
 
@@ -44,6 +44,7 @@ EDITIONS = {
     'OpenWrt': ('evb6990_cpe_mt7990_emmc', 128, 'dual128', 'legacy'),
     'AirOS': ('evb6990_cpe_mt7990_emmc', 128, 'dual128', 'airos'),
     'Single': ('softbank', 512, 'single512', 'single'),
+    'Stock43': ('fiberhome', 128, 'dual128', 'stock43'),
 }
 BOOT_HASH = {
     'a': '935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0',
@@ -57,9 +58,9 @@ def geometry(edition):
         xml = ET.parse(ROOT / 'tools/spft/MT6990_AirOS_scatter.xml')
         parts = [(p.findtext('partition_name'), int(p.findtext('linear_start_addr'), 0),
                   int(p.findtext('partition_size'), 0)) for p in xml.findall('.//partition_index')]
-        if layout == 'airos':
+        if layout in ('airos', 'stock43'):
             parts[:2] = [('preloader', 0, 0x40000), ('preloader_backup', 0, 0x40000)]
-            parts[45] = ('user_data', 0x2cb08000, 32*MIB)
+            parts[45] = ('user_data', 0x2cb08000, 0xbd4f0000 if layout == 'stock43' else 32*MIB)
     else:
         manifest = ASSETS/'layout.txt'
         check(digest(manifest) == LAYOUT_SHA, 'Inconsistent layout source')
@@ -350,6 +351,11 @@ def build(out, cached=False):
             if name == 'Start.cmd':
                 text = text.replace('@FIRMWARE@', ' '.join(sorted(f for f in FIRMWARE if not f.startswith('data'))))
             (package/name).write_bytes(text.replace('\n','\r\n').encode('utf-8-sig' if name.endswith('.txt') else 'ascii'))
+        # This table contains only geometry, never GPT GUIDs or device data.
+        tables = {key: [[name, start//512, length//512] for name, start, length in geometry(key)[3:-1]]
+                  for key in EDITIONS}
+        template = (ASSETS/'Check.html').read_text(encoding='utf-8')
+        (package/'Check.html').write_bytes(template.replace('/*TABLES*/', json.dumps(tables)).encode('utf-8'))
         archive = tmp/(NAME+'.zip')
         with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:
             for f in sorted(package.rglob('*'), key=lambda p: p.relative_to(package).as_posix().lower()):
@@ -358,6 +364,7 @@ def build(out, cached=False):
                     info.create_system = 0
                     info.external_attr = 32
                     info.compress_type = zipfile.ZIP_DEFLATED
+                    info.file_size = f.stat().st_size
                     with z.open(info,'w') as target, f.open('rb') as source:
                         shutil.copyfileobj(source,target,1<<20)
         with zipfile.ZipFile(archive) as z:

@@ -13,7 +13,7 @@ function Layout([string]$Path) {
 }
 $inputMap = (Layout $Source) -join '|'
 $index = 10
-foreach ($name in 'Factory','39Wrt','OpenWrt','AirOS','Single') {
+foreach ($name in 'Factory','39Wrt','OpenWrt','AirOS','Single','Stock43') {
     $index++
     if ($inputMap -ceq ((Layout "$PSScriptRoot\files\$name\scatter.in") -join '|')) {
         Write-Host "Matched $name"

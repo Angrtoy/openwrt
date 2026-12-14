@@ -18,16 +18,17 @@ class Air6Spft(unittest.TestCase):
             ('air6_b_data', 0x11a08000, 0x21ff0000), ('air6_b_meta', 0x339f8000, 65536)])
         for edition, user, length in [('Factory', 0x66b08000, 1536), ('Single', 0x66b08000, 1536),
                                       ('39Wrt', 0x5d308000, 1536), ('OpenWrt', 0x2cb08000, 128),
-                                      ('AirOS', 0x2cb08000, 32)]:
+                                      ('AirOS', 0x2cb08000, 32), ('Stock43', 0x2cb08000, 0xbd4f0000)]:
             with self.subTest(edition=edition):
-                self.assertEqual(spft.geometry(edition)[-2], ('user_data', user, length << 20))
-                small = edition in ('OpenWrt', 'AirOS')
+                data_size = length if edition == 'Stock43' else length << 20
+                self.assertEqual(spft.geometry(edition)[-2], ('user_data', user, data_size))
+                small = edition in ('OpenWrt', 'AirOS', 'Stock43')
                 image_size = (128 if small else 512) << 20
                 expected = {'boot_b': (0x22408000 if small else 0x3a408000, 32 << 20),
                             'rootfs_b': (0x24408000 if small else 0x3c408000, image_size)}
                 if edition != 'Single':
                     expected.update(boot_a=(0x11a08000, 32 << 20), rootfs_a=(0x13a08000, image_size))
-                expected['user_data'] = (user, length << 20)
+                expected['user_data'] = (user, data_size)
                 # Independent sector offsets from the reference GPT. B firmware
                 # starts 384 MiB earlier on the two small layouts.
                 for row in rows[3:47]:
@@ -62,6 +63,18 @@ class Air6Spft(unittest.TestCase):
                     else:
                         self.assertEqual(part.findtext('file_name'), 'NONE')
                 self.assertFalse(expected)
+
+    def test_stock_gpt(self):
+        # Independent sector list from the A775 primary GPT, without identifiers.
+        observed = []
+        for line in (ROOT/'tests/air6-stock43.txt').read_text().splitlines():
+            index, name, start, count = line.split()
+            self.assertEqual(int(index), len(observed)+1)
+            observed.append((name, int(start)*512, int(count)*512))
+        self.assertEqual(len(observed), 43)
+        self.assertEqual([k for k in spft.EDITIONS if spft.geometry(k)[3:-1] == observed], ['Stock43'])
+        self.assertEqual(sum(observed[-1][1:]), 0xe9ff8000)
+        self.assertEqual(spft.targets('Stock43'), spft.targets('Factory'))
 
     def test_offline(self):
         cmd = (spft.ASSETS/'Start.cmd').read_text().lower()

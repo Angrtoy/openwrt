@@ -7,9 +7,11 @@ if "%~1"=="2" goto wrt
 if "%~1"=="3" goto openwrt
 if "%~1"=="4" goto airos
 if "%~1"=="5" goto single
+if "%~1"=="6" goto stock43
 if /i not "%~x1"==".xml" goto fail
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "%~dp0Match.ps1" "%~f1"
-if errorlevel 16 goto fail
+if errorlevel 17 goto fail
+if errorlevel 16 goto stock43
 if errorlevel 15 goto single
 if errorlevel 14 goto airos
 if errorlevel 13 goto openwrt
@@ -21,8 +23,8 @@ goto fail
 echo.
 echo    Air6 OpenWrt r4   /   SP Flash Tool V6   /   Offline
 echo.
-echo    RC4 overwrites system, modem firmware and user_data. Back up first.
-echo    Choose the CURRENT layout. See README.txt for details.
+echo    RC5 overwrites system, modem firmware and user_data. Back up first.
+echo    Check your GPT with Check.html. Stock does NOT always mean option 1.
 echo    Or drag your original scatter XML onto Start.cmd.
 echo.
 echo    1   Factory   512 MiB   fh_data       dual
@@ -30,15 +32,17 @@ echo    2   39Wrt     512 MiB   39wrt_info    dual
 echo    3   OpenWrt   128 MiB   user_data 128 MiB
 echo    4   AirOS     128 MiB   user_data  32 MiB
 echo    5   Single    512 MiB   air6_b_data
+echo    6   Stock43   128 MiB   user_data 0xBD4F0000 (A775)
 echo    D   Install MediaTek USB driver (first use)
 echo    R   Install Visual C++ runtime for SP Flash Tool
 echo    Q   Quit
 echo.
-choice /c 12345DRQ /n /m "Select [1-5/D/R/Q] "
-if errorlevel 9 goto fail
-if errorlevel 8 goto quit
-if errorlevel 7 goto runtime
-if errorlevel 6 goto driver
+choice /c 123456DRQ /n /m "Select [1-6/D/R/Q] "
+if errorlevel 10 goto fail
+if errorlevel 9 goto quit
+if errorlevel 8 goto runtime
+if errorlevel 7 goto driver
+if errorlevel 6 goto stock43
 if errorlevel 5 goto single
 if errorlevel 4 goto airos
 if errorlevel 3 goto openwrt
@@ -71,6 +75,10 @@ goto build
 set "model=AirOS"
 set "layer=dual128"
 goto build
+:stock43
+set "model=Stock43"
+set "layer=dual128"
+goto build
 :single
 set "model=Single"
 set "layer=single512"
@@ -78,6 +86,7 @@ set "layer=single512"
 :build
 ver >nul
 set "capacity=1536"
+if "%model%"=="Stock43" set "capacity=3028"
 if "%model%"=="AirOS" set "capacity=32"
 if "%model%"=="OpenWrt" set "capacity=128"
 echo Preparing %model% files locally. No device is connected by this script.
@@ -113,7 +122,8 @@ if not exist "SPFlashTool\history.ini" goto fail
 echo.
 echo Selected %model%. Use Download Only. Flashing replaces system, modem firmware and user_data.
 echo If prompted, open %out%\download_agent\flash.xml
-echo This launcher never starts the device write.
+echo This launcher never starts the device write. RC5 writes qraw.
+echo Stop on Security deny. Do not format, skip partitions or retry.
 if defined AIR6_CI goto quit
 pushd "SPFlashTool" || goto fail
 start "" "%CD%\SPFlashToolV6.exe"

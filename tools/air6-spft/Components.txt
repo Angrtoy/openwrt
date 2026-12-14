@@ -1,4 +1,4 @@
-Air6 Windows RC4 / third-party components
+Air6 Windows RC5 / third-party components
 
 SPFlashTool/ contains MediaTek SP Flash Tool V6.2124.00.000 (32-bit),
 MediaTek Windows USB Driver setup, its Qt libraries and plugins, and the
@@ -10,7 +10,7 @@ locally when selecting a layout.
 The three DA_BR.bin variants are selected by the project field of the
 source flash.xml. The same DA can be used by more than one layout.
 
-Factory                 fiberhome                   Factory
+Factory and Stock43     fiberhome                   Factory
 39Wrt and Single        softbank                    Firmware
 OpenWrt and AirOS       evb6990_cpe_mt7990_emmc     RG620TEU R03A04G4G
 

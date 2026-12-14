@@ -1,28 +1,25 @@
-Air6 OpenWrt 26.12.07-r4 · Windows 一体包 RC4
+Air6 OpenWrt 26.12.07-r4 · Windows RC5 / 公开测试
 
-已包含 SP Flash Tool V6.2124、MediaTek USB 驱动、VC++ 运行库和三套下载代理（DA）。不需要另外下载刷机工具、复制 DA、安装 Python 或连接 ADB。
+会覆盖系统、引导固件、基带及 qraw，清空配置和 user_data。未完成实体 USB 写入及开机联网验证。先将本机完整备份保存到电脑。不要将别人的 NV、校准或原始设备数据写入本机。
 
-1. 完整解压到短英文路径，例如 C:\Air6。建议预留 7 GB 空间。先把路由器设置和同机备份保存到电脑。
-2. 双击 Start.cmd。首次使用且尚未安装联发科 USB 驱动时，按 D 运行驱动安装向导。按 Windows 提示操作，如需重启请重启后再打开 Start.cmd。已装好驱动可直接选数字。
-3. 按设备当前分区布局选 1 至 5。也可以把上次实际使用的 scatter XML 拖到 Start.cmd 上自动匹配。拖放使用 Windows PowerShell，也可以直接使用数字菜单。
-4. 程序会复制配套 DA，写入本次配置路径并打开 SP Flash Tool。若未自动载入，手动打开 Air6-对应名称\download_agent\flash.xml。若工具缺少 MSVCP140.dll 或 VCRUNTIME140.dll，重新打开 Start.cmd 按 R 安装内附 x86 运行库。
-5. 核对工具显示的目录、Download Only 和写入列表后，按设备和工具的连接提示操作。启动器不会自动写入。切换布局前请先关闭上一次打开的 SP Flash Tool。
+1. 在 Windows 本地 NTFS 盘预留 15 GB，完整解压到短英文目录，例如 C:\Air6。不要混用旧包。
+2. 核对当前 GPT。可双击 Check.html，在 Edge 或 Chrome 中选择已有的同机 GPT 头部回读文件。不能仅凭“原厂”、机型或系统名称选号。没有匹配项就停止。布局相同也不能保证设备授权。
+3. 断开路由器电源及 USB。双击 Start.cmd，首次需要 USB 驱动时按 D，需要 VC++ x86 运行库时按 R。选择下表编号或将同机匹配的原始 scatter XML 拖到 Start.cmd。启动器只准备文件并打开工具。
+4. 核对 Download Only、分区列表、文件路径和写入范围。手动加载路径为 Air6-所选布局\download_agent\flash.xml。工具与数据包已配套，不要另行修改 XML 或更换 DA。
+5. 备份且确认后方可点下载。工具进入等待后接入 Air6 数据线，再接通电源。传输中保持供电。只有整包成功提示才算完成，单项 100% 不代表成功。成功后断开 USB 并重新上电。首次通过单独的网线访问 http://192.168.1.1/ 并设置管理密码。
 
-选择表
-1  Factory   原厂 512 MiB 双系统，有 fh_data，user_data 起点 0x66B08000
-2  39Wrt     512 MiB 双系统，有 39wrt_info，user_data 起点 0x5D308000
-3  OpenWrt   旧版 OP 128 MiB 双系统，user_data 大小 128 MiB
-4  AirOS     旧版 AirOS 128 MiB 双系统，user_data 大小 32 MiB
-5  Single    已经合并过的 512 MiB 单系统，有 air6_b_data 和 air6_b_meta
+分区布局表
+1  Factory   512 MiB 双系统，含 fh_data，user_data 起点 0x66B08000
+2  39Wrt     512 MiB 双系统，含 39wrt_info，user_data 起点 0x5D308000
+3  OpenWrt   128 MiB 双系统，user_data 大小 128 MiB
+4  AirOS     128 MiB 双系统，user_data 大小 32 MiB
+5  Single    已合并的 512 MiB 单系统，有 air6_b_data 和 air6_b_meta
+6  Stock43   原厂 A775 实测 43 项，128 MiB 双系统，user_data 起点 0x2CB08000，长度 0xBD4F0000
 
-先备份到电脑。RC4 会清空系统配置、插件和整个 user_data（/data）。请按当前分区表选择，同名系统可能采用不同布局。选错可能写坏其他分区。AirOS 必须同时满足 128 MiB 系统分区和 32 MiB user_data。
+自动与手动的目标相同。双系统 33 项，单系统 31 项。写入 misc（设为 B 启动）、MCF、基带和 DSP（A 为 V109.P23，B 为原型机 V86.P56）、connsys_gnss、spmfw、pi_img、dpm、medmcu、sspm、mcupm、LK、TEE、boot、rootfs、公开包 qraw 及空白 ext4 user_data。单系统没有 boot_a 和 rootfs_a。
 
-选项 1 至 4 更新 33 项，含两套 boot、rootfs。选项 5 更新 31 项，只有 boot_b、rootfs_b，保留 air6_b_data 和 air6_b_meta。全部选项写入 misc（默认从 B 启动）、基带、DSP、MCF、连接及电源管理固件、LK、TEE、qraw 和空白 user_data。保留 GPT、preloader、nvcfg、nvdata、nvram、protect1/2、seccfg 等。不要使用其他设备的 NV 或校准备份。
+沿用目标机 GPT 及 preloader。保留 nvcfg、nvdata、nvram、protect1/2、raw1/2、seccfg、boot_para、expdb 及现有专用分区，不复制原型机整盘、身份或校准数据。不会合并分区。请先备份原机 qraw。
 
-设备仍需接受对应 DA。若 Windows 拒绝安装驱动，或刷机工具报告分区表、下载授权或加载异常，请停止并保留错误代码，不要关闭系统防护、格式化或切换为 Firmware Upgrade。若 GPT、preloader、NV、校准或硬件已经损坏，本包无法修复这些问题。
+遇到 Security deny for [misc]、分区不匹配或其他下载错误，停止重试，保存弹窗和工具日志，确认传输已停止。不要格式化、跳项或使用 Firmware Upgrade。通过厂商确认设备授权和同机回读状态。RC5 未解决设备端下载授权拒绝。
 
-首次启动时使用独立有线网络访问 http://192.168.1.1/，设置管理密码并查看新生成的无线密码。无线默认配置面向中国大陆适用区域，5 GHz 会等待雷达侦听。单系统沿用签名差分通道，双系统使用相应的完整线刷包更新。不要清空系统可写层。
-
-Wi-Fi 红灯或 SIM 灯不亮时，先用有线连接。在已获授权的路由器终端运行 air6-health，检查挂载、EEPROM、MD1、SIM 和 WAN。旧版也可将包内 air6-health.sh 复制到路由器 /tmp，再执行 sh /tmp/air6-health.sh。不会改配置。
-
-此版本供公开测试，尚未完成所有机型的 Windows 驱动安装、实体 USB 写入和冷启动验收。
+开机验收请检查 air6-health、SIM 识别、蜂窝注册、WAN 外网、LAN、Wi-Fi、MLO 和冷启动恢复。5 GHz 可能需要等待雷达侦听。发现红灯或不读卡时先保留日志。

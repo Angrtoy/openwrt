@@ -1,4 +1,4 @@
-"""Build the offline Windows package for all five Air6 layouts."""
+"""Build the offline Windows package for all six Air6 layouts."""
 import argparse
 from pathlib import Path
 from scripts.build_air6_spft import build
@@ -10,4 +10,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     out = args.out_dir.resolve()
     build(out, cached=True)
-    print('Air6 r4 / five layouts. Read README.txt in the ZIP. Output:', out)
+    print('Air6 r4 / six layouts. Read README.txt in the ZIP. Output:', out)

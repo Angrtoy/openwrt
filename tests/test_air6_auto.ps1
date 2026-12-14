@@ -7,18 +7,18 @@ function Require-EmptyUsb {
     if (Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'USB\VID*') { throw 'Need isolated VM' }
 }
 Require-EmptyUsb
-$dir=Join-Path $env:RUNNER_TEMP 'Air6 RC4 (1)'
+$dir=Join-Path $env:RUNNER_TEMP 'Air6 RC5 (1)'
 New-Item -ItemType Directory $dir | Out-Null
-tar.exe xf out/Air6-RC4-Auto-Full.zip -C $dir
+tar.exe xf out/Air6-RC5-Auto-Full.zip -C $dir
 if ($LASTEXITCODE) { throw 'extract full' }
-$dir=Join-Path $dir 'Air6-RC4-Auto'
+$dir=Join-Path $dir 'Air6-RC5-Auto'
 $exe=Join-Path $dir 'Air6-Auto.exe'
 $launcher=Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
 try {
     Start-Sleep 3
     $launcher.Refresh()
     Write-Host "Window [$($launcher.MainWindowTitle)]"
-    if ($launcher.HasExited -or $launcher.MainWindowTitle -notlike 'Air6*RC4') { throw 'GUI failed' }
+    if ($launcher.HasExited -or $launcher.MainWindowTitle -notlike 'Air6*RC5') { throw 'GUI failed' }
 } finally { if(!$launcher.HasExited) {Stop-Process -Id $launcher.Id -Force; $launcher.WaitForExit()} }
 [void][Reflection.Assembly]::LoadFrom($exe)
 $a=New-Object Air6($dir,[Action[string]]{param($s) Write-Host $s})
@@ -34,18 +34,21 @@ try {
     Remove-Item $original
     Move-Item "$original.save" $original
 }
-foreach ($model in '39Wrt','OpenWrt','AirOS','Single','Factory') {
+foreach ($model in '39Wrt','OpenWrt','AirOS','Single','Factory','Stock43') {
     $a.Prepare($model)
     [xml]$xml=Get-Content -LiteralPath (Join-Path $a.Output 'MT6990_openwrt_scatter.xml') -Raw
     $active=@($xml.root.storage_type.partition_index | Where-Object is_download -eq 'true')
-    $count=if ($model -eq 'Single') {30} else {32}
+    $count=if ($model -eq 'Single') {31} else {33}
+    if ($active.partition_name -notcontains 'qraw') { throw 'Missing qraw' }
+    [xml]$manual=Get-Content -LiteralPath "$dir\files\$model\scatter.in" -Raw
+    if ($manual.OuterXml -cne $xml.OuterXml) { throw "Different XML $model" }
     if ($active.Count -ne $count) { throw 'Unexpected target count' }
     foreach ($part in $active) {
-        if ($part.partition_name -match '^(raw|qraw|protect|nv|seccfg|pgpt|sgpt|preloader|air6_b)') {throw 'Protected target'}
+        if ($part.partition_name -match '^(raw|protect|nv|seccfg|pgpt|sgpt|preloader|air6_b)') {throw 'Protected target'}
         if ((Get-Item -LiteralPath (Join-Path $a.Output $part.file_name)).Length -ne [long]$part.partition_size) {throw 'Bad length'}
     }
     Write-Host "PASS $model $count writes, protected partitions excluded"
-    if ($model -ne 'Factory') {Remove-Item -LiteralPath $a.Output -Recurse -Force}
+    if ($model -ne 'Stock43') {Remove-Item -LiteralPath $a.Output -Recurse -Force}
 }
 Require-EmptyUsb
 $proc=$a.Open()
@@ -99,7 +102,7 @@ $proc.Refresh()
 [SimulatedUser]::Confirm($proc.MainWindowHandle,$proc.Id)
     $a.Arm($proc)
     if ([SimulatedUser]::Status -notlike 'Warning*Continue sent') { throw 'Expected a vendor confirmation' }
-    Write-Host 'PASS Factory entered USB wait on empty VM'
+    Write-Host 'PASS Stock43 entered USB wait on empty VM'
 } finally {
     Write-Host "VM user action $([SimulatedUser]::Status)"
     $proc.Refresh()
@@ -107,9 +110,9 @@ $proc.Refresh()
     if(!$proc.HasExited) { Stop-Process -Id $proc.Id -Force; $proc.WaitForExit() }
 }
 Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-tar.exe xf rc4.zip
-tar.exe xf out/Air6-RC4-Auto-Launcher.zip -C Air6-r4-SPFT-RC4
-if ((Get-FileHash Air6-r4-SPFT-RC4/Air6-Auto.exe).Hash -ne (Get-FileHash out/Air6-Auto.exe).Hash) {throw 'Launcher hash'}
-$b=New-Object Air6((Resolve-Path Air6-r4-SPFT-RC4).Path,[Action[string]]{param($s) Write-Host $s})
+tar.exe xf out/Air6-r4-SPFT-RC5.zip
+tar.exe xf out/Air6-RC5-Auto-Launcher.zip -C Air6-r4-SPFT-RC5
+if ((Get-FileHash Air6-r4-SPFT-RC5/Air6-Auto.exe).Hash -ne (Get-FileHash out/Air6-Auto.exe).Hash) {throw 'Launcher hash'}
+$b=New-Object Air6((Resolve-Path Air6-r4-SPFT-RC5).Path,[Action[string]]{param($s) Write-Host $s})
 $b.Prepare('Factory')
-Write-Host 'PASS launcher update installed on original RC4'
+Write-Host 'PASS launcher update installed on original RC5'

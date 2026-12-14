@@ -5,6 +5,6 @@
     <dagent>DA_BR.bin</dagent>
     <scatter>../MT6990_openwrt_scatter.xml</scatter>
     <contact>Angrtoy/openwrt</contact>
-    <build_time>2026-12-13 08:51:13</build_time>
-    <build_version>Air6_OpenWrt_26.12.07_r4_SPFT_RC4</build_version>
+    <build_time>2026-12-14 18:35:00</build_time>
+    <build_version>Air6_OpenWrt_26.12.07_r4_SPFT_RC5</build_version>
 </flash-mode>

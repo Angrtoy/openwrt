@@ -1,9 +1,11 @@
 param([Parameter(Mandatory)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $env:AIR6_CI = '1'
-$root = Join-Path $env:RUNNER_TEMP 'Air6-r4-SPFT-RC4 (1)'
-Expand-Archive -LiteralPath $Zip -DestinationPath $root
-$dir = Join-Path $root 'Air6-r4-SPFT-RC4'
+$root = Join-Path $env:RUNNER_TEMP 'Air6-r4-SPFT-RC5 (1)'
+New-Item -ItemType Directory -Path $root | Out-Null
+tar.exe xf $Zip -C $root
+if ($LASTEXITCODE) { throw 'ZIP extraction failed' }
+$dir = Join-Path $root 'Air6-r4-SPFT-RC5'
 $tool = Join-Path $dir 'SPFlashTool'
 $tools = @{
     'SPFlashToolV6.exe' = 'fac077bda44dc5c4468e08b77fddee60c1cc0c397d1102d5de799c7fad4a01d1'
@@ -47,12 +49,12 @@ $dual128 = '9397a993441756310ece92e25434842376d450533bfb17129d76deecdc21d352'
 $dual512 = 'f3305d187fa7f4a303b41b761d97c7f2ef45668aec01d8694a4c867acd1ca3ce'
 $single = '8cf90351b6fe81e577ac805e471af381ff95a5314c816796faf3353d5552b1ed'
 $firmware = Get-Content -Raw "$PSScriptRoot/../tools/air6-spft/firmware.json" | ConvertFrom-Json
-$cases = @('Factory','39Wrt','OpenWrt','AirOS','Single')
+$cases = @('Factory','39Wrt','OpenWrt','AirOS','Single','Stock43')
 for ($i=0; $i -lt $cases.Count; $i++) {
     $edition = $cases[$i]
     $out = Join-Path $dir "Air6-$edition"
-    $project = @('fiberhome','softbank','evb6990_cpe_mt7990_emmc','evb6990_cpe_mt7990_emmc','softbank')[$i]
-    $expected = @($dual512,$dual512,$dual128,$dual128,$single)[$i]
+    $project = @('fiberhome','softbank','evb6990_cpe_mt7990_emmc','evb6990_cpe_mt7990_emmc','softbank','fiberhome')[$i]
+    $expected = @($dual512,$dual512,$dual128,$dual128,$single,$dual128)[$i]
     & "$dir\Start.cmd" ($i+1)
     if ($LASTEXITCODE -ne 0) { throw "Menu failed $edition" }
     if ((Get-FileHash "$out\rootfs.img").Hash -ne $expected) { throw "Wrong system image $edition" }
@@ -71,7 +73,7 @@ for ($i=0; $i -lt $cases.Count; $i++) {
         if ((Get-Item $file).Length -ne [long]$part.partition_size) { throw "Bad length $file" }
         if ($part.partition_name -notmatch '^(boot|rootfs)_') {
             $key = $part.file_name
-            if ($key -eq 'user_data.img') { $key = "data$([long]$part.partition_size / 1MB).img" }
+            if ($key -eq 'user_data.img') { $key = "data$([long]$part.partition_size -shr 20).img" }
             if ((Get-FileHash -LiteralPath $file).Hash -ne $firmware.$key) { throw "Wrong $file" }
         }
         if ($part.partition_name -like 'boot_*' -and (Get-FileHash $file).Hash -ne $boot[$part.file_name]) {
@@ -85,7 +87,7 @@ for ($i=0; $i -lt $cases.Count; $i++) {
     if ($LASTEXITCODE -ne 0) { throw "Match failed $edition" }
     if ((Get-FileHash "$out\rootfs.img").Hash -ne $expected) { throw "Wrong auto match $edition" }
     Check-Selection $out $project
-    if ($i -lt 4) { Remove-Item -LiteralPath $out -Recurse -Force }
+    if ($i -lt 5) { Remove-Item -LiteralPath $out -Recurse -Force }
     Write-Host "PASS $edition manual and XML selection, bundled DA, history path, targets and sizes"
 }
 
