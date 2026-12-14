@@ -1,100 +1,246 @@
 'use strict';
 'require view';
 'require dom';
-'require ui';
-'require rpc';
 'require poll';
+'require rpc';
+'require ui';
 
-var statusRPC = rpc.declare({ object: 'luci.air6firmware', method: 'status', expect: {} });
-var checkRPC = rpc.declare({ object: 'luci.air6firmware', method: 'check', expect: {} });
-var installRPC = rpc.declare({ object: 'luci.air6firmware', method: 'upgrade', params: ['digest'], expect: {} });
-var mountsRPC = rpc.declare({ object: 'luci', method: 'getMountPoints', expect: { result: [] } });
+var callStatus   = rpc.declare({ object: 'luci.air6firmware', method: 'status', expect: {} });
+var callCheck    = rpc.declare({ object: 'luci.air6firmware', method: 'check', params: ['manifest_url'], expect: {} });
+var callUpgrade  = rpc.declare({ object: 'luci.air6firmware', method: 'upgrade', params: ['manifest_url', 'keep_config', 'force'], expect: {} });
+var callConfirm  = rpc.declare({ object: 'luci.air6firmware', method: 'confirm', expect: {} });
+var callRollback = rpc.declare({ object: 'luci.air6firmware', method: 'rollback', expect: {} });
 
-function t(zh, en, ja) {
- var lang = (L.env.lang || 'zh').toLowerCase();
- return lang.indexOf('zh') == 0 ? zh : lang.indexOf('ja') == 0 ? ja : en;
+function pickLangVal(obj, fallback) {
+	if (!obj || typeof obj !== 'object') return fallback;
+	var lang = String((L.env && L.env.lang) || 'en').toLowerCase();
+	if (lang.indexOf('ja') === 0 && obj.ja) return obj.ja;
+	if (lang.indexOf('zh') === 0 && obj.zh) return obj.zh;
+	return obj.en || obj.zh || obj.ja || fallback;
 }
-function label(value) { return document.createTextNode(String(value || '—')); }
-function capacity(mount) {
- if (!mount || !mount.size) return '—';
- return (mount.avail / 1048576).toFixed(1) + ' / ' + (mount.size / 1048576).toFixed(1) + ' MiB';
+
+function fmtSize(bytes) {
+	var n = Number(bytes || 0);
+	if (!(n > 0)) return '--';
+	return (n / 1048576).toFixed(2) + ' MiB';
 }
-var messages = {
- idle: t('点击检查更新，获取适用于此设备的版本。','Check for updates for this device.','この端末の更新を確認してください。'),
- checking: t('正在获取并验证更新清单…','Verifying the update catalog…','更新情報を確認中…'),
- downloading: t('正在下载并校验差分包…','Downloading and verifying the update…','ダウンロードと検証中…'),
- installing: t('正在备份并写入文件，请保持供电。','Backing up and installing. Keep power connected.','バックアップと更新中です。電源を切らないでください。'),
- available: t('发现可用更新','Update available','更新があります'),
- current: t('已是此通道的最新版本','Up to date on this channel','このチャンネルの最新版です'),
- installed: t('更新完成，请刷新页面。','Update installed. Refresh this page.','更新完了。再読み込みしてください。'),
- offline: t('无法连接更新源，请检查网络后重试。','Update source unavailable. Check the network and retry.','更新元に接続できません。'),
- outdated: t('更新源尚未同步当前版本，请稍后重试。','The update feed is behind this device. Retry later.','更新元の同期をお待ちください。'),
- incompatible: t('更新与设备或当前版本不匹配，已停止。','Device or version mismatch. Update blocked.','対応する更新がありません。'),
- signature: t('签名或文件校验失败，已拒绝安装。','Signature or checksum rejected.','署名または整合性の検証に失敗しました。'),
- changed: t('更新内容已变更，请重新检查。','The update has changed. Check again.','更新情報を再確認してください。'),
- conflict: t('本机文件与更新基线不同，未写入更新。','Local files differ. No files changed.','元のファイルが異なります。'),
- restored: t('安装未完成，已恢复原文件。','Installation failed. Original files restored.','元のファイルを復元しました。'),
- space: t('系统可用空间不足，需要至少 32 MiB。','At least 32 MiB of free space required.','空き容量が32 MiB以上必要です。'),
- failed: t('更新未完成，请查看维护日志。','Update incomplete. Review the maintenance log.','更新に失敗しました。ログを確認してください。')
-};
+
 return view.extend({
- load: function() { return Promise.all([statusRPC(), mountsRPC().catch(function(){return [];})]); },
- render: function(initial) {
-  var info = E('div'), update = E('div'), busy = false, inFlight = false;
-  var mounts = initial[1];
-  function row(name, value) {
-   return E('div', { 'class':'tr' }, [E('div', {'class':'td left','style':'width:40%'}, label(name)),
-    E('div', {'class':'td left','style':'overflow-wrap:anywhere'}, label(value))]);
-  }
-  function refresh() { return statusRPC().then(draw); }
-  function start(fn) {
-   if (inFlight || busy) return;
-   inFlight = true;
-   return fn().then(function(r) {
-    if (!r || !r.ok) throw new Error(t('操作未启动，请刷新后重试。','Refresh and try again.','再読み込みしてください。'));
-    return refresh();
-   }).catch(function(e){ ui.addNotification(null,E('p',{},label(e.message)),'danger'); })
-     .finally(function(){inFlight=false;});
-  }
-  function draw(d) {
-   var m=d.remote || {}, job=d.job || {}, phase=job.phase || 'idle';
-   busy=/^(checking|downloading|installing)$/.test(phase);
-   var system=mounts.filter(function(v){return v.mount=='/overlay';})[0];
-   var data=mounts.filter(function(v){return v.mount=='/mnt/air6_b_data' && v.device=='/dev/mmcblk0p25';})[0];
-   dom.content(info,E('div',{'class':'table'},[
-    row(t('当前版本','Installed version','現在のバージョン'),d.version),
-    row(t('构建编号','Build','ビルド'),d.buildCode),
-    row(t('发布日期','Release date','公開日'),d.releasedAt),
-    row(t('内核版本','Kernel','カーネル'),'Linux '+d.kernel),
-    row(t('系统空间（可用 / 总计）','System (free / total)','システム（空き / 合計）'),capacity(system)),
-    row(t('数据空间（可用 / 总计）','Data (free / total)','データ（空き / 合計）'),capacity(data))
-   ]));
-   var nodes=[E('p',{},t('从 GitHub 获取签名差分包。安装时保留网络设置和个人数据。','Signed file updates from GitHub preserve network settings and personal data.','GitHub の署名付き差分更新は設定と個人データを保持します。')),
-    E('p',{'role':'status','aria-live':'polite'},[E('strong',{},label(messages[phase] || messages.failed))])];
-   if (job.time && !busy) nodes.push(E('p',{},label(new Date(job.time*1000).toLocaleString())));
-   var check=E('button',{'class':'btn cbi-button cbi-button-action','click':function(){return start(checkRPC);}},t('检查更新','Check for updates','更新を確認'));
-   check.disabled=busy;
-   var buttons=[check];
-   if ((phase=='available' || phase=='current' || phase=='installed') && m.version) {
-    nodes.push(E('h4',{},label(m.version+' · '+(m.bytes/1024).toFixed(1)+' KiB')));
-    if (m.notes) nodes.push(E('p',{},label(t(m.notes.zh,m.notes.en,m.notes.ja))));
-   }
-   if (phase=='available' && m.fromBuild===d.buildCode && m.buildCode>d.buildCode && /^[a-f0-9]{64}$/.test(m.sha256)) {
-    buttons.push(E('button',{'class':'btn cbi-button cbi-button-apply','click':function(){
-     if(window.confirm(t('保留设置并安装 ','Keep settings and install ','設定を保持して更新 ')+m.version+'?'))
-      return start(function(){return installRPC(m.sha256);});
-    }},t('安装更新','Install update','更新を適用')));
-   }
-   nodes.push(E('div',{'style':'display:flex;gap:10px;flex-wrap:wrap'},buttons));
-   dom.content(update,nodes);
-  }
-  draw(initial[0]);
-  poll.add(function(){ if (busy && !inFlight) return refresh(); },2);
-  return E('div',{'class':'cbi-map'},[
-   E('h2',{},t('Air6 系统更新','Air6 System Update','Air6 システム更新')),
-   E('div',{'class':'cbi-section'},[E('h3',{},t('系统信息','System information','システム情報')),info]),
-   E('div',{'class':'cbi-section'},[E('h3',{},t('在线更新','Online update','オンライン更新')),update])
-  ]);
- },
- handleSaveApply:null, handleSave:null, handleReset:null
+	load: function() {
+		return callStatus();
+	},
+
+	render: function(initial) {
+		var self = this;
+		var st = initial || {};
+		var trialBox = E('div', {});
+		var infoBox = E('div', {});
+		var remoteBox = E('div', {});
+		var progressBox = E('div', {});
+		var urlInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'style': 'width:100%;max-width:560px;font-family:monospace;',
+			'value': st.manifestUrl || 'https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json'
+		});
+		var keepChk = E('input', { 'type': 'checkbox', 'checked': 'checked' });
+		var lastCheck = null;
+		function canUpgrade(d) {
+			return d.upgradeEnabled !== false && !d.trialActive && !d.running && /^[ab]$/.test(d.activeSlot);
+		}
+
+		function renderTrial(d) {
+			if (!d.trialActive) {
+				dom.content(trialBox, E('span'));
+				return;
+			}
+			dom.content(trialBox, E('div', {
+				'class': 'alert-message warning',
+				'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;'
+			}, [
+				E('div', {}, [
+					E('strong', {}, _('A/B OTA Trial Mode Active')),
+					E('div', { 'style': 'margin-top:4px;font-size:12.5px;' },
+						_('Confirm this trial or roll back before starting another upgrade.'))
+				]),
+				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-apply',
+						'click': ui.createHandlerFn(self, function() {
+							return callConfirm().then(function(r) {
+								if (!r || !r.ok) throw new Error((r && r.error) || _('Operation failed'));
+								ui.addNotification(null, E('p', {}, _('New firmware slot permanently confirmed!')), 'info');
+								return refreshStatus();
+							}).catch(function(e) { ui.addNotification(null, E('p', {}, e.message), 'danger'); });
+						})
+					}, _('Confirm & Lock New Slot')),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						'click': ui.createHandlerFn(self, function() {
+							if (!window.confirm(_('Roll back to the previous slot and reboot now?'))) return;
+							return callRollback().then(function(r) {
+								if (!r || !r.ok) throw new Error((r && r.error) || _('Operation failed'));
+								ui.addNotification(null, E('p', {}, _('Rolling back to previous slot and rebooting...')), 'warning');
+							}).catch(function(e) { ui.addNotification(null, E('p', {}, e.message), 'danger'); });
+						})
+					}, _('Rollback to Previous Slot'))
+				])
+			]));
+		}
+
+		function renderInfo(d) {
+			var slotStatus = d.activeSlot && d.targetSlot
+				? 'Slot ' + d.activeSlot.toUpperCase() + ' → Slot ' + d.targetSlot.toUpperCase()
+				: _('Unknown active slot. OTA is unavailable.');
+			var rows = [
+				[_('Current Firmware Version'), 'v' + (d.version || '--') + ' (Build ' + (d.buildCode || '--') + ')'],
+				[_('Linux Kernel & Board'), 'Linux ' + (d.kernel || '6.18.65') + ' / ' + (d.board || 'SoftBank Air6')],
+				[_('Active / Standby OTA Slot'), slotStatus],
+				[_('Baseband Runtime State'), d.modemStatus || _('Unavailable')],
+				[_('OTA Repository'), E('a', { 'href': 'https://github.com/' + (d.repo || 'Angrtoy/openwrt'), 'target': '_blank', 'rel': 'noopener' }, 'github.com/' + (d.repo || 'Angrtoy/openwrt'))]
+			];
+			dom.content(infoBox, E('table', { 'class': 'table' }, rows.map(function(r) {
+				return E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'width': '28%', 'style': 'font-weight:600;' }, r[0]),
+					E('td', { 'class': 'td left', 'style': 'font-family:monospace;' }, r[1])
+				]);
+			})));
+		}
+
+		function renderRemote(chk) {
+			if (!chk) {
+				dom.content(remoteBox, E('p', { 'style': 'opacity:0.75;' }, _('Click "Check for Updates" to query the latest release from GitHub (with automatic mirror fallback).')));
+				return;
+			}
+			if (!chk.ok || !/^[ab]$/.test(chk.targetSlot)) {
+				dom.content(remoteBox, E('div', { 'class': 'alert-message danger' }, chk.error || _('Failed to check for updates')));
+				return;
+			}
+			var rem = chk.remote || {};
+			var asset = rem.targetAsset || {};
+			var title = pickLangVal(rem.title, 'v' + (rem.version || ''));
+			var notes = pickLangVal(rem.changelog, []);
+			if (!Array.isArray(notes)) notes = [String(notes)];
+			var isNew = !!chk.updateAvailable;
+
+			dom.content(remoteBox, E('div', { 'style': 'border:1px solid rgba(148,163,184,0.28);border-radius:10px;padding:14px 16px;margin-top:10px;' }, [
+				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, [
+					E('strong', { 'style': 'font-size:15px;' }, title),
+					E('span', {
+						'style': 'padding:2px 10px;border-radius:999px;font-weight:700;font-size:12px;' +
+							(isNew ? 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);'
+								: 'background:rgba(59,130,246,0.14);color:#3b82f6;border:1px solid rgba(59,130,246,0.3);')
+					}, isNew ? _('New Update Available') : _('Up to Date'))
+				]),
+				E('p', { 'style': 'font-size:12.5px;opacity:0.82;font-family:monospace;margin:4px 0 8px 0;' },
+					'v' + rem.version + ' (Build ' + rem.buildCode + ') · ' + (rem.releasedAt || '') +
+					' · ' + _('Target') + ': Slot ' + chk.targetSlot.toUpperCase() +
+					' · ' + fmtSize(asset.size) + ' · ' + _('Source') + ': ' + (chk.mirrorUsed || 'direct')),
+				notes.length ? E('ul', { 'style': 'margin:6px 0 12px 18px;line-height:1.6;' }, notes.map(function(ln) {
+					return E('li', {}, ln);
+				})) : '',
+				E('div', { 'style': 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;' }, [
+					E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;' }, [
+						keepChk,
+						E('span', {}, _('Keep current router configuration'))
+					]),
+					E('button', {
+						'class': 'btn cbi-button ' + (isNew ? 'cbi-button-apply' : 'cbi-button-action'),
+						'disabled': canUpgrade(st) ? null : 'disabled',
+						'click': ui.createHandlerFn(self, function() {
+							if (!canUpgrade(st) || st.targetSlot !== chk.targetSlot) return refreshStatus();
+							var msg = isNew
+								? _('Download and flash v%s to standby Slot %s, then reboot with 10-minute auto-rollback protection?').format(rem.version, chk.targetSlot.toUpperCase())
+								: _('Reinstall v%s onto standby Slot %s and reboot with 10-minute auto-rollback protection?').format(rem.version, chk.targetSlot.toUpperCase());
+							if (!window.confirm(msg)) return;
+							return callUpgrade(urlInput.value.trim(), keepChk.checked, !isNew).then(function(r) {
+								if (!r || !r.ok) throw new Error((r && r.error) || _('Failed to start OTA upgrade'));
+								ui.addNotification(null, E('p', {}, _('Online A/B OTA upgrade started in background. Do not power off.')), 'info');
+								return refreshStatus();
+							}).catch(function(e) { ui.addNotification(null, E('p', {}, e.message), 'danger'); });
+						})
+					}, isNew ? _('Start Online A/B OTA Upgrade') : _('Reinstall to Standby Slot'))
+				])
+			]));
+		}
+
+		function renderProgress(d) {
+			var job = d.job || {};
+			if (!d.running && (!job.state || job.state === 'idle') && !d.log) {
+				dom.content(progressBox, E('span'));
+				return;
+			}
+			var pct = Math.max(0, Math.min(100, Number(job.progress || 0)));
+			var tone = job.state === 'failed' ? 'danger' : (job.state === 'rebooting' || job.state === 'done' ? 'notice' : 'warning');
+			dom.content(progressBox, E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Live OTA Upgrade Progress')),
+				E('div', { 'class': 'alert-message ' + tone }, [
+					E('strong', {}, String(job.state || 'running').toUpperCase() + ' (' + pct + '%) — '),
+					E('span', {}, job.error || job.message || '')
+				]),
+				E('div', { 'class': 'cbi-progressbar', 'title': pct + '%', 'style': 'margin:8px 0;' }, [
+					E('div', { 'style': 'width:' + pct + '%;' })
+				]),
+				d.log ? E('pre', { 'style': 'background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;max-height:280px;overflow:auto;font-size:12px;line-height:1.5;' }, d.log) : ''
+			]));
+		}
+
+		function refreshStatus() {
+			return callStatus().then(function(d) {
+				if (!d) return;
+				var upgradeChanged = canUpgrade(st) !== canUpgrade(d) || st.targetSlot !== d.targetSlot;
+				st = d;
+				renderTrial(d);
+				renderInfo(d);
+				renderProgress(d);
+				if (upgradeChanged) renderRemote(lastCheck);
+			}).catch(function() {});
+		}
+
+		renderTrial(st);
+		renderInfo(st);
+		renderRemote(lastCheck);
+		renderProgress(st);
+
+		poll.add(function() { return refreshStatus(); }, 3);
+
+		var checkBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply',
+			'click': ui.createHandlerFn(self, function() {
+				return callCheck(urlInput.value.trim()).then(function(r) {
+					lastCheck = r;
+					renderRemote(r);
+				}).catch(function(e) {
+					renderRemote({ ok: false, error: e.message || String(e) });
+				});
+			})
+		}, _('Check for Updates'));
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('Air6 Firmware & Online A/B OTA')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Zero-brick A/B online updater for SoftBank Air6. Downloads verified signed images to the inactive standby slot and arms automatic hardware & network rollback.')),
+			trialBox,
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Current Firmware & Slot Status')),
+				infoBox
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Online OTA Update Source')),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Manifest URL')),
+					E('div', { 'class': 'cbi-value-field', 'style': 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [
+						urlInput,
+						checkBtn
+					])
+				]),
+				remoteBox
+			]),
+			progressBox
+		]);
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
 });

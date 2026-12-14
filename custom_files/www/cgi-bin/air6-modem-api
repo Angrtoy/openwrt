@@ -3577,6 +3577,15 @@ local function get_system_summary(rt)
 	local l1, l2, l3 = load_raw:match("^([%d%.]+)%s+([%d%.]+)%s+([%d%.]+)")
 	local load_str = string.format("%s / %s / %s", l1 or "0.10", l2 or "0.10", l3 or "0.10")
 
+	local cmdline = read_file_str("/proc/cmdline") or ""
+	local slot_a, slot_b, invalid_slot
+	for token in cmdline:gmatch("%S+") do
+		if token == "bootslot=a" or token == "root=/dev/mmcblk0p26" then slot_a = true end
+		if token == "bootslot=b" or token == "root=/dev/mmcblk0p39" then slot_b = true end
+		if token:match("^bootslot=") and token ~= "bootslot=a" and token ~= "bootslot=b" then invalid_slot = true end
+	end
+	local slot_label = not invalid_slot and slot_a ~= slot_b and (slot_a and "Slot A" or "Slot B") or nil
+
 	local sec = rt.uptimeSec or 0
 	local days = math.floor(sec / 86400)
 	local hrs = math.floor((sec % 86400) / 3600)
@@ -3633,6 +3642,7 @@ local function get_system_summary(rt)
 		distro = distro_str,
 		kernel = kver_str,
 		soc = "MediaTek T830 (MT6990 四核 A55)",
+		activeSlot = slot_label,
 		uptimeStr = up_str,
 		loadAvg = load_str,
 		cpuPct = rt.cpuPct,
@@ -8384,6 +8394,18 @@ elseif action == "system_action" or action == "system_maint" then
 			send_json(parsed.ok and 200 or 400, parsed)
 		else
 			send_json(500, { ok = false, error = "工程维护授权校验执行异常" })
+		end
+	elseif sub == "switch_slot" then
+		local target = trim(tostring(body.slot or "")):lower()
+		if target ~= "a" and target ~= "b" then
+			send_json(400, { ok = false, error = "无效的目标启动槽位" })
+			os.exit(0)
+		end
+		local rc = os.execute("/usr/sbin/qwrt-slot-rollback " .. target .. " >/dev/null 2>&1")
+		if rc == 0 or rc == true then
+			send_json(200, { ok = true, message = "已回读确认 Slot " .. target:upper() .. " 引导状态，重启已安排" })
+		else
+			send_json(500, { ok = false, error = "切换槽位失败，请检查目标槽位、升级任务和引导状态" })
 		end
 	elseif sub == "reboot_router" then
 		send_json(200, { ok = true, message = "重启指令已确认生效：整机即将重新启动，请约 60 秒后重新连接" })

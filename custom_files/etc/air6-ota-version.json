@@ -1,17 +1,15 @@
 {
-  "name": "Air6 OpenWrt",
-  "version": "26.12.07-r4",
-  "buildCode": 2026121304,
-  "releasedAt": "2026-12-13",
+  "name": "SoftBank Air6 OpenWrt (Linux 6.18.65)",
+  "version": "26.12.08",
+  "buildCode": 2026121401,
+  "releasedAt": "2026-12-14",
   "kernel": "6.18.65",
   "theme": "aurora",
   "repo": "Angrtoy/openwrt",
-  "manifestUrl": "https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/air6/catalog.txt",
+  "manifestUrl": "https://raw.githubusercontent.com/Angrtoy/openwrt/main/ota/manifest.json",
   "mirrors": [
-    "https://cdn.jsdelivr.net/gh/Angrtoy/openwrt@main/ota/air6"
-  ],
-  "baseBuild": 2026120203,
-  "upstreamBuild": 2026120701,
-  "updateType": "file-delta-1",
-  "profile": "air6-512-v1"
+    "",
+    "https://ghfast.top/",
+    "https://gh-proxy.com/"
+  ]
 }

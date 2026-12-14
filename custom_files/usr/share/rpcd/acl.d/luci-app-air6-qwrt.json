@@ -25,7 +25,7 @@
 		}
 	},
 	"luci-app-air6-modem": {
-		"description": "Grant access to Air6 5G SA Modem, Carrier Aggregation, Cell Lock and SMS",
+		"description": "Grant access to Air6 5G SA Modem, Carrier Aggregation, Cell Lock, SMS and Slot Control",
 		"read": {
 			"uci": [ "network", "wireless", "dhcp" ],
 			"file": {

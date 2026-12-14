@@ -527,28 +527,33 @@ if [ "$(uci -q get network.wan.ql_monitor 2>/dev/null)" != "0" ] || [ "$(uci -q 
     uci commit network
 fi
 
-# 1d. Fill missing NL06_001 and prepare NVD_DATA after ccci_fsd boot restore.
+# 1d. Always enforce patched NL06_001, 2CC NLCA_001 & remove SoftBank 1CC/SML locks after ccci_fsd boot restore
 rm -f /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/D2A0* /mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NR11_001
 nl06_seed=/data/NL06_001_patched
 cal_dir=/mnt/vendor/nvdata/md/NVRAM/CALIBRAT
 [ -s "$nl06_seed" ] || nl06_seed="$base/NL06_001_patched"
-if [ -f "$nl06_seed" ] && [ -s "$nl06_seed" ] && [ -d "$cal_dir" ] && [ ! -s "$cal_dir/NL06_001" ] &&
-   nl06_tmp=$(mktemp "$cal_dir/.NL06_001.XXXXXX"); then
-    if cp "$nl06_seed" "$nl06_tmp" && chmod 644 "$nl06_tmp" && [ ! -s "$cal_dir/NL06_001" ] &&
-       mv -f "$nl06_tmp" "$cal_dir/NL06_001"; then
-        sync
-        log "seeded missing CALIBRAT/NL06_001; reloading MD1 NVRAM"
-        at "AT+CFUN=1,1" 8 >/dev/null || true
-        _mi=0
-        while [ "$_mi" -lt 22 ]; do
-            sleep 1
-            _mi=$((_mi + 1))
-            [ "$_mi" -ge 6 ] && grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && break
-        done
-        sleep 2
-        wait_sim 30 || true
+if [ -f "$nl06_seed" ] && [ -s "$nl06_seed" ] && [ -d "$cal_dir" ]; then
+    nl06_src_md5=$(md5sum "$nl06_seed" 2>/dev/null | awk '{print $1}')
+    nl06_cur_md5=$(md5sum "$cal_dir/NL06_001" 2>/dev/null | awk '{print $1}')
+    if [ -n "$nl06_src_md5" ] && [ "$nl06_cur_md5" != "$nl06_src_md5" ]; then
+        if nl06_tmp=$(mktemp "$cal_dir/.NL06_001.XXXXXX"); then
+            if cp -f "$nl06_seed" "$nl06_tmp" && chmod 644 "$nl06_tmp" && mv -f "$nl06_tmp" "$cal_dir/NL06_001"; then
+                sync
+                [ -x /usr/sbin/nv-ensure ] && /usr/sbin/nv-ensure 57349 >/dev/null 2>&1 || true
+                log "restored CALIBRAT/NL06_001 (${nl06_cur_md5:-missing} -> $nl06_src_md5); reloading MD1 NVRAM"
+                at "AT+CFUN=1,1" 8 >/dev/null || true
+                _mi=0
+                while [ "$_mi" -lt 22 ]; do
+                    sleep 1
+                    _mi=$((_mi + 1))
+                    [ "$_mi" -ge 6 ] && grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null && break
+                done
+                sleep 2
+                wait_sim 30 || true
+            fi
+            rm -f "$nl06_tmp"
+        fi
     fi
-    rm -f "$nl06_tmp"
 fi
 nlca_seed=/data/NLCA_001_2cc
 nlca_target=/mnt/vendor/nvdata/md/NVRAM/NVD_DATA/NLCA_001

@@ -1,6 +1,6 @@
 {
   "luci-app-air6-firmware": {
-    "description": "Air6 system information and signed file updates",
+    "description": "Air6 firmware status and A/B online OTA",
     "read": {
       "ubus": {
         "luci.air6firmware": [
@@ -12,7 +12,9 @@
     "write": {
       "ubus": {
         "luci.air6firmware": [
-          "upgrade"
+          "upgrade",
+          "confirm",
+          "rollback"
         ]
       }
     }

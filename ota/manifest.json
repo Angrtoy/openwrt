@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "repo": "Angrtoy/openwrt",
-  "releaseTag": "v26.12.07",
-  "version": "26.12.07",
-  "buildCode": 2026120701,
-  "releasedAt": "2026-12-07 18:40",
+  "releaseTag": "v26.12.08",
+  "version": "26.12.08",
+  "buildCode": 2026121401,
+  "releasedAt": "2026-12-14 19:11",
   "kernel": "6.18.65",
   "theme": "aurora",
   "languages": [
@@ -19,49 +19,49 @@
     "https://gh-proxy.com/"
   ],
   "title": {
-    "zh": "SoftBank Air6 OpenWrt v26.12.07（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
-    "en": "SoftBank Air6 OpenWrt v26.12.07 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
-    "ja": "SoftBank Air6 OpenWrt v26.12.07（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
+    "zh": "SoftBank Air6 OpenWrt v26.12.08（Linux 6.18.65 · Aurora · 原生签名 V86.P56 基带）",
+    "en": "SoftBank Air6 OpenWrt v26.12.08 (Linux 6.18.65 · Aurora · Native Signed V86.P56 Modem)",
+    "ja": "SoftBank Air6 OpenWrt v26.12.08（Linux 6.18.65 · Aurora · ネイティブ署名 V86.P56 モデム）"
   },
   "changelog": {
     "zh": [
-      "修复蜂窝掩码校验、无效信号显示、SIM 换卡与 WAN 恢复流程。",
-      "改进 2.4 GHz、5 GHz 和 MLO 的设置、状态显示及 Wi-Fi 卡顿诊断。",
-      "加强 OTA 目标槽识别、保留配置、启动确认与回退。旧版更新器不会迁移原槽中的本地短信。"
+      "【统一线刷方案恢复】全面回归 v26.12.06 开源免授权 DA_BR.bin（0c6a814e...）与 SP Flash Tool V6.2124 一体化线刷包，彻底消除 Security deny for [misc] 授权报错；原厂锁 BL 机与其他第三方固件机均可直接线刷，100% 保护本机 IMEI、MAC 与射频校准",
+      "【原厂首次开机 5G 联网与原生 V86.P56 基带修复】恢复 air6-md-guard 与 start.sh 对 NL06_001_patched、NLCA_001_2cc、NR11_001 清除、nvmem 挂载及网锁解锁的强制自愈，搭配 Slot B 原生 RSA-2048 合法签名 V86.P56 迭代 9 全频段基带，刷完即刻正常联网",
+      "【完整集成 26.12.07 & MLO/网络改进】包含蜂窝频段掩码校验、SIM 换卡与 WAN 自动恢复、Wi-Fi 7 MLO 双频与 160 MHz DFS 兼容性优化、LAN1 状态灯修复以及完整的双槽 A/B 在线 OTA 升级与回滚支持"
     ],
     "en": [
-      "Fix cellular band-mask validation, invalid signal display, SIM changes, and WAN recovery.",
-      "Improve 2.4 GHz, 5 GHz, and MLO configuration, status, and Wi-Fi diagnostics.",
-      "Strengthen OTA slot detection, configuration preservation, boot confirmation, and rollback. Older updaters leave local SMS in the previous slot."
+      "Unified SP Flash Tool V6.2124 Package Restored: reverted to the proven open-source no-auth DA_BR.bin (0c6a814e...) and v26.12.06 flashing workflow, eliminating Security deny for [misc]; works directly on both factory locked SoftBank Air6 and any existing third-party firmware while 100% preserving IMEI, MAC, and RF calibration",
+      "Factory First-Boot 5G Connectivity & Native V86.P56 Modem Fix: restored mandatory NL06_001_patched, NLCA_001_2cc, NR11_001 cleanup, nvmem bind-mount, and SIM-unlock self-healing in air6-md-guard & start.sh alongside our native RSA-2048 signed V86.P56 Iteration 9 full-band modem on Slot B",
+      "Includes all 26.12.07 & Wi-Fi 7 MLO / Network Improvements: cellular band-mask validation, SIM hot-swap & WAN recovery, Wi-Fi 7 MLO / 160 MHz DFS compatibility, LAN1 LED fix, and full dual-slot A/B online OTA with automatic rollback"
     ],
     "ja": [
-      "周波数帯マスクの検証、無効な電波表示、SIM 交換時と WAN 復旧時の処理を修正。",
-      "2.4 GHz、5 GHz、MLO の設定、状態表示、Wi-Fi 診断を改善。",
-      "OTA のスロット識別、設定の引き継ぎ、起動確認とロールバックを改善。旧更新ツールで更新した場合、端末内の SMS は元のスロットに残ります。"
+      "SP Flash Tool V6.2124 標準フラッシュ方式を復元：実績あるオープンソース認証不要 DA_BR.bin（0c6a814e...）と v26.12.06 方式へ復帰し Security deny for [misc] を完全解消。純正ロック機・他カスタムファーム機いずれもそのまま直接書き込み可能（IMEI／MAC／RF 校正を 100% 保護）",
+      "初回起動 5G 通信＆ネイティブ署名 V86.P56 モデム修復：air6-md-guard と start.sh による NL06_001_patched／NLCA_001_2cc／NR11_001 除去・nvmem マウント・SIM ロック解除の強制修復を復元し、Slot B ネイティブ RSA-2048 署名 V86.P56（iter9）全帯域モデムで書き込み直後から正常通信",
+      "26.12.07 および Wi-Fi 7 MLO／ネットワーク改善を完全統合：セルラー帯域マスク検証、SIM 交換・WAN 自動復旧、Wi-Fi 7 MLO／160 MHz DFS 対応、LAN1 LED 修正、デュアルスロット A/B オンライン OTA を収録"
     ]
   },
   "assets": {
     "slot_a": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.07-slot-a-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/openwrt-air6-k6.18.65-v26.12.07-slot-a-sysupgrade.tar.gz",
-      "size": 95054776,
-      "sha256": "227f04e09b998d2e5169deeea709f654e2373db611b0a34a8797c2ecf7a89d6a",
+      "filename": "openwrt-air6-k6.18.65-v26.12.08-slot-a-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.08/openwrt-air6-k6.18.65-v26.12.08-slot-a-sysupgrade.tar.gz",
+      "size": 95057960,
+      "sha256": "e0e324c2584a810a8e31a095cc4474c87479179a827af5a4848eb3b14bf33ca9",
       "boot_sha256": "935569bffafa6657420916019c3b6b079956c9f656bf9a284ba9cde70d194eb0",
-      "rootfs_sha256": "6447c43a3aabb7be33f04e7998002cfd9f04efc193e429082fa7e685b528eb52",
+      "rootfs_sha256": "5915e58dea18b43854a221302657f519322f9ffb32c512a142cb5b76ebd185e7",
       "rootfs_size": 88145920
     },
     "slot_b": {
-      "filename": "openwrt-air6-k6.18.65-v26.12.07-slot-b-sysupgrade.tar.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/openwrt-air6-k6.18.65-v26.12.07-slot-b-sysupgrade.tar.gz",
-      "size": 95054771,
-      "sha256": "1c1591cd839443c625fb1f89b057885bfed273fc8993dee6e9f062e4dae600f2",
+      "filename": "openwrt-air6-k6.18.65-v26.12.08-slot-b-sysupgrade.tar.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.08/openwrt-air6-k6.18.65-v26.12.08-slot-b-sysupgrade.tar.gz",
+      "size": 95057955,
+      "sha256": "adea26e90ef7b277d3bf66ddaa9c980564a067a7d0ec6135fe21ea071b18203a",
       "boot_sha256": "6327fd035316be19dd6522e9f2c1a2a8770fd3d733075df605eb28e221c135bf",
-      "rootfs_sha256": "6447c43a3aabb7be33f04e7998002cfd9f04efc193e429082fa7e685b528eb52",
+      "rootfs_sha256": "5915e58dea18b43854a221302657f519322f9ffb32c512a142cb5b76ebd185e7",
       "rootfs_size": 88145920
     },
     "modem_b": {
       "filename": "md1img_b-v86p56-native-iter9.img.gz",
-      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.07/md1img_b-v86p56-native-iter9.img.gz",
+      "url": "https://github.com/Angrtoy/openwrt/releases/download/v26.12.08/md1img_b-v86p56-native-iter9.img.gz",
       "size": 24036444,
       "sha256": "0e7253a6326bb64774701ea330baa57a8a76ecca224551ea5ce73d8540746784",
       "raw_size": 83886080,

@@ -84,8 +84,8 @@ case "$ACTIVE_SLOT" in
 esac
 
 # ROOTFS_SIZE MUST be 64 KiB (65536) aligned so it matches fstools rootdisk_driver offset to the exact byte!
-ROOTFS_EXP_SHA="6b164d299b202f38bc5386bd24008dfc17ca4f7de23cfadc27569e8094c3f0a6"
-ROOTFS_SIZE=88080384
+ROOTFS_EXP_SHA="5915e58dea18b43854a221302657f519322f9ffb32c512a142cb5b76ebd185e7"
+ROOTFS_SIZE=88145920
 
 if grep -q "^${TARGET_ROOT_DEV} " /proc/mounts; then
     echo "[FATAL] 目标槽位分区 ${TARGET_ROOT_DEV} 当前处于挂载状态，安全中止！" >&2

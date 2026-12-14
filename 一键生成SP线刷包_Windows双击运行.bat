@@ -1,8 +1,11 @@
 @echo off
-setlocal DisableDelayedExpansion
-echo Air6 r4 - Windows multi-layout edition. Building the ZIP requires Python 3.10+.
-python "%~dp0unpack_sp_flash.py"
-set "rc=%errorlevel%"
-if not "%rc%"=="0" echo Build failed. Do not use any previously generated files.
-if not defined AIR6_CI pause
-exit /b %rc%
+chcp 65001 >nul 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\unpack_sp_flash.ps1" %*
+if errorlevel 1 (
+    echo.
+    echo ====================================================================
+    echo  [ERROR] PowerShell exited with code %errorlevel%.
+    echo  Please check the error message above before closing.
+    echo ====================================================================
+    pause
+)

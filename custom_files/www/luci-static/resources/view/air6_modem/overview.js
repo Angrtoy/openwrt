@@ -475,10 +475,10 @@ return view.extend({
 						'click': function() { showPrivacy = !showPrivacy; renderLive(lastData); }
 					}, showPrivacy ? _('Hide Full Numbers') : _('Show Full Numbers'))
 				])],
-				[_('IMEI / Linux'), E('div', { 'class': 'air6-kv-wrap' }, [
+				[_('Device IMEI & Active Slot'), E('div', { 'class': 'air6-kv-wrap' }, [
 					kvChip('IMEI', imeiDisp, true),
 					m.imei ? E('button', { 'class': 'air6-mini-btn', 'click': function() { copyText(m.imei, 'IMEI'); } }, _('Copy IMEI')) : '',
-						pillEl(sys.kernel || 'Linux', 'blue'),
+						pillEl((sys.activeSlot || _('Active slot unavailable')) + (sys.kernel ? (' · ' + sys.kernel) : ''), 'blue'),
 						pillEl('DRDI Set ' + (radioLive && m.drdiSet != null ? m.drdiSet : '--'), 'muted')
 				])]
 			];
