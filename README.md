@@ -13,21 +13,13 @@
 
 </div>
 
-## 自动线刷测试版
+## Windows 线刷 · RC5 公开测试
 
-[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+[RC5 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-RC5-Auto-Full.zip) · [RC5 SPFT](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-r4-SPFT-RC5.zip) · [SHA-256](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/SHA256SUMS.txt) · [六种分区布局与使用说明](docs/air6-windows.md)
 
-运行 **Air6-Auto.exe**，按当前布局选择并确认。自动版保留 qraw 和 NV，清空 user_data。首次写入前请备份。
+**先备份。两版都会覆盖 qraw、引导固件及系统，清空 user_data，保留本机 NV 和校准分区。** 选 Auto Full 可同时获得自动助手和手动版，含 SP Flash Tool V6.2124、驱动、VC++ 和配套 DA。无需另装 Python。
 
-## Windows 一体刷机包 · 公开测试 RC4
-
-[下载 Windows 刷机包](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [分区选择和安装说明](docs/air6-windows.md) · [Windows 测试记录](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
-
-**已包含 SP Flash Tool V6.2124、MediaTek USB 驱动、VC++ 运行库和三套 DA。** 解压后双击 **Start.cmd**。电脑首次使用需要装驱动时按 **D**，已有驱动直接选当前分区布局，也可以拖入之前使用的 scatter XML。菜单会自动复制对应 DA 并打开刷机工具。缺少 VC++ 运行库时按 **R**。
-
-支持原厂 512 MiB、39Wrt、旧版 OpenWrt、AirOS 和已合并的单系统。无需提前开机、ADB、Python 或输入哈希。
-
-**先备份到电脑。** 双系统重装两套 boot 和 rootfs，单系统重装一套。RC4 会写入基带、DSP、MCF、LK、TEE 等配套固件，设置为 B 启动并清空 user_data。保留 GPT、preloader、NV 和校准分区。请核对 **Download Only** 和写入列表。实体驱动安装、设备授权、USB 写入和冷启动仍待验证。
+先用包内 Check.html 核对本机 GPT 备份。新增 6 Stock43 对应已测 A775 的 43 项分区布局，每槽 128 MiB，user_data 长度 0xBD4F0000。不能按“原厂”统一选 1 或 6。B 启动使用原型机 V86.P56 基带与 DSP。出现 Security deny 请停止，保留日志，不要格式化或跳过分区。尚未完成实体 USB 写入、冷启动及联网验证。
 
 ## 在线更新
 

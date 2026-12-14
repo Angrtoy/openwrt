@@ -13,16 +13,10 @@
 
 </div>
 
-## Windows automatic installer preview
+## Windows · RC5 hardware testing pending
 
-[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+[RC5 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-RC5-Auto-Full.zip) · [RC5 SPFT](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-r4-SPFT-RC5.zip) · [SHA-256](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/SHA256SUMS.txt) · [Layout guide](docs/air6-windows.md)
 
-Open **Air6-Auto.exe**, choose the current layout and confirm. Back up first. This version preserves qraw and NV and clears user_data.
+**Back up first. Both editions replace qraw, firmware, boot images and user_data.** They preserve the unit's NV and calibration partitions. Auto Full includes the manual launcher, SP Flash Tool V6.2124, driver setup, VC++ and download agents. Extract to a short local path and check an existing primary GPT backup in Check.html. Use Air6-Auto.exe or Start.cmd. Do not mix RC4 and RC5.
 
-## Windows · RC4 public test
-
-[Download the Windows ZIP](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [Layout guide](docs/air6-windows.md) · [Windows checks](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
-
-The ZIP includes SP Flash Tool V6.2124, MediaTek USB driver setup, VC++ runtimes and three download agents. Extract and open **Start.cmd**. Press **D** if you need the driver, or **R** if the tool needs the VC++ runtime. Select the existing layout or drop the previous scatter XML on the script. Select 1 for Factory 512 MiB, 2 for 39Wrt, 3 for OpenWrt 128 MiB, 4 for AirOS 128 MiB or 5 for the migrated single system. No running OS, ADB, Python or typed checksum required.
-
-Back up first. Dual-system installs replace both boot and root images. Single-system installs replace one pair. RC4 writes the modem, DSP, MCF, LK, TEE and companion firmware, selects B and clears user_data. GPT, preloader, NV and calibration partitions are preserved. The launcher copies the corresponding DA and opens the tool. Verify Download Only and the selected files before writing. Driver installation, device authorization, hardware download and cold boot are pending. The [signed delta](docs/air6-profile.md) remains available for migrated r3 devices.
+Option 6 Stock43 matches a measured A775 with 43 GPT entries, 128 MiB root partitions and a 0xBD4F0000-byte user_data partition. Stock devices vary. Choose by the complete partition map. The B firmware includes the prototype V86.P56 modem and DSP. Stop on Security deny and save the log. Never format or omit partitions to retry. Device authorization, physical USB writes, cold boot and connectivity are unverified. Migrated single-system installations retain [signed delta updates](docs/air6-profile.md).

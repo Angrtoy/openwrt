@@ -13,16 +13,10 @@
 
 </div>
 
-## Windows 自動書き込みテスト版
+## Windows 版 RC5 公開テスト
 
-[RC4 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Full.zip) · [RC4 Auto Launcher](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-RC4-Auto-Launcher.zip) · [Windows CI](https://github.com/Angrtoy/openwrt/actions/runs/49126768057)
+[RC5 Auto Full](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-RC5-Auto-Full.zip) · [RC5 SPFT](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/Air6-r4-SPFT-RC5.zip) · [SHA-256](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc5/SHA256SUMS.txt) · [構成一覧](docs/air6-windows.md)
 
-**Air6-Auto.exe** で現在の構成を選択して確認します。qraw と NV は保持され、user_data は消去されます。先にバックアップしてください。
+**事前に実機のバックアップを保存してください。** 自動版と手動版の両方が qraw、ファームウェア、システムを上書きし、user_data を消去します。端末固有の NV と校正領域は保持します。Auto Full には手動版、SP Flash Tool V6.2124、USB ドライバー、VC++、DA が含まれます。
 
-## Windows · RC4 公開テスト
-
-[Windows 版をダウンロード](https://github.com/Angrtoy/openwrt/releases/download/v26.12.07-r4-spft-rc4/Air6-r4-SPFT-RC4.zip) · [構成一覧](docs/air6-windows.md) · [Windows テスト](https://github.com/Angrtoy/openwrt/actions/runs/49117448614)
-
-SP Flash Tool V6.2124、MediaTek USB ドライバー、VC++ ランタイム、3 種類の DA を同梱しています。解凍後に **Start.cmd** を開き、ドライバーが必要な場合は **D**、ランタイムが必要な場合は **R** を押してください。現在の構成を選択すると DA が自動でコピーされ、ツールが起動します。以前使用した scatter XML のドラッグにも対応します。1 は工場出荷時の 512 MiB、2 は 39Wrt、3 は OpenWrt 128 MiB、4 は AirOS 128 MiB、5 は移行済み単一システムです。端末の起動、ADB、Python、ハッシュ入力は不要です。
-
-事前にバックアップしてください。デュアル構成では両方のシステムを置き換えます。RC4 はモデム、DSP、MCF、LK、TEE などを更新し、B 起動に設定して user_data を消去します。GPT、preloader、NV と校正領域は保持します。Download Only と対象ファイルを確認してください。実機でのドライバー導入、認証、USB 書き込みと電源再投入は未検証です。移行済みの r3 は[署名付き差分](docs/air6-profile.md)で更新できます。
+Check.html で対象端末の GPT バックアップを確認してください。新しい 6 Stock43 は実測した A775 の 43 項目、各 128 MiB、user_data 長 0xBD4F0000 の構成に対応します。出荷時の構成には複数の種類があります。B 側には試作機と同じ V86.P56 モデムと DSP を収録しています。Security deny が表示された場合は作業を中止し、ログを保存してください。フォーマットや項目を外しての再試行は避けてください。実機の認証、USB 書き込み、起動および通信は未検証です。移行済み単一システムには[署名付き差分](docs/air6-profile.md)が利用できます。
